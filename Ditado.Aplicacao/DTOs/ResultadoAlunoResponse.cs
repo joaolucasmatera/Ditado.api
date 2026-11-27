@@ -1,7 +1,7 @@
 namespace Ditado.Aplicacao.DTOs;
 
 public sealed record ResultadoAlunoResponse(
-    int RespostaDitadoId, decimal Nota, int TotalLacunas, int Acertos, int Erros,
+    int RespostaDitadoId, int DitadoId, decimal Nota, int TotalLacunas, int Acertos, int Erros,
     IReadOnlyList<DetalheRespostaAlunoDto> Detalhes);
 
 public sealed record DetalheRespostaAlunoDto(

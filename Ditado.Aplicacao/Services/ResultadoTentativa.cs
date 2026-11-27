@@ -50,7 +50,7 @@ internal static class ResultadoTentativa
             },
             s.Correto ? [] : Dicas(s))).ToList();
         var acertos = detalhes.Count(d => d.Correto);
-        return new(tentativa.Id, tentativa.Nota, detalhes.Count, acertos, detalhes.Count - acertos, detalhes);
+        return new(tentativa.Id, tentativa.DitadoId, tentativa.Nota, detalhes.Count, acertos, detalhes.Count - acertos, detalhes);
     }
 
     private static List<string> Dicas(RespostaSegmento resposta) =>

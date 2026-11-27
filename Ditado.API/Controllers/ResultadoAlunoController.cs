@@ -15,6 +15,7 @@ public sealed class ResultadoAlunoController(AlunoService alunoService) : Contro
     /// <remarks>
     /// Requer vínculo ativo na escola registrada na tentativa. Inclui nota, gabarito, escrita do aluno
     /// e dicas do catálogo para lacunas incorretas. Quando ausentes, as dicas são uma lista vazia.
+    /// ditadoId identifica o ditado para consultar as outras tentativas do mesmo aluno.
     /// estadoDica indica Aguardando, EmRevisao ou Indisponivel. Nos demais casos é nulo.
     /// </remarks>
     /// <param name="tentativaId">Identificador retornado na submissão ou no histórico.</param>

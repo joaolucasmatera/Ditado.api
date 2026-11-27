@@ -20,3 +20,9 @@
 - Cadastro: `node tests/e2e/turma-cadastro-manual.e2e.js` no MySQL sintético. O teste cria a turma, registra o aluno com o ID retornado e confirma que a turma pode ser escolhida ao reabrir o cadastro.
 - Preview em `http://127.0.0.1:5188`, com API em `5088` e dados do ambiente do preview anterior. A sessão é específica dessa origem e pode exigir novo login. O preview lê análises já gravadas e exibe resultados de novas tentativas. O worker de IA deste preview está desativado.
 - Branch `codex/resultado-aluno-dicas` nos dois repositórios. Commits frontend `e68f9b4` para dicas e `c87792b` para criação de turma.
+
+## Seletor de tentativas
+
+- `ResultadoAlunoResponse` passou a incluir `ditadoId` na submissão e na consulta da tentativa. O Swagger documenta o campo em ambos os fluxos.
+- `AlunoService` usa o mesmo critério de acesso para listar e consultar tentativas. A listagem mantém registros legados acessíveis, ordena cronologicamente com desempate por ID e envia a data da tentativa em UTC.
+- O build da imagem da API e 22 testes focados passaram. O cenário sintético cobre tentativas de aplicações diferentes do mesmo ditado, tentativa legada e histórico restrito à escola. O Swagger também foi conferido na API local de preview.

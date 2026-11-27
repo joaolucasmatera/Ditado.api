@@ -178,6 +178,7 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         Assert.Equal(HttpStatusCode.OK, respostaInicial.StatusCode);
         var corpoInicial = await respostaInicial.Content.ReadFromJsonAsync<JsonElement>();
         var inicial = Assert.IsType<ResultadoAlunoResponse>(corpoInicial.Deserialize<ResultadoAlunoResponse>(JsonSerializerOptions.Web));
+        Assert.Equal(ditado.Id, inicial.DitadoId);
         Assert.Equal(33.33m, inicial.Nota);
         Assert.Equal(dicaCodigo, Assert.Single(inicial.Detalhes[0].Dicas));
         Assert.All(inicial.Detalhes, d => Assert.Equal("Aguardando", d.EstadoDica));

@@ -1,5 +1,6 @@
 using Ditado.Aplicacao.DTOs.Alunos;
 using Ditado.Aplicacao.DTOs;
+using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Dominio.Extensions;
 using Ditado.Infra.Data;
@@ -135,14 +136,16 @@ public class AlunoService
 
 	public async Task<ResultadoAlunoResponse?> ObterMeuResultadoAsync(int alunoId, int tentativaId)
 	{
-		var tentativa = await ResultadoTentativa.ComDetalhes(_context.RespostaDitados.AsNoTracking()
-			.Where(r => r.Id == tentativaId && r.AlunoId == alunoId &&
-				_context.Usuarios.Any(u => u.Id == alunoId && u.Ativo) &&
-				(r.EscolaId == null || _context.VinculosEscolares.Any(v =>
-					v.UsuarioId == alunoId && v.EscolaId == r.EscolaId && v.Ativo && v.Escola.Ativa))))
+		var tentativa = await ResultadoTentativa.ComDetalhes(TentativasAcessiveis(alunoId).Where(r => r.Id == tentativaId))
 			.SingleOrDefaultAsync();
 		return tentativa is null ? null : ResultadoTentativa.MapearAluno(tentativa);
 	}
+
+	private IQueryable<RespostaDitado> TentativasAcessiveis(int alunoId) =>
+		_context.RespostaDitados.AsNoTracking().Where(r => r.AlunoId == alunoId &&
+			_context.Usuarios.Any(u => u.Id == alunoId && u.Ativo) &&
+			(r.EscolaId == null || _context.VinculosEscolares.Any(v =>
+				v.UsuarioId == alunoId && v.EscolaId == r.EscolaId && v.Ativo && v.Escola.Ativa)));
 
 	public async Task<List<TentativaDitadoResponse>> ListarMinhasTentativasAsync(int alunoId, int ditadoId)
 	{
@@ -160,14 +163,14 @@ public class AlunoService
 				.Select(a => a.DataLimite ?? DateTime.MaxValue)
 				.FirstOrDefaultAsync();
 
-		var tentativas = await _context.RespostaDitados
-			.Where(r => r.AlunoId == alunoId && r.DitadoId == ditadoId)
-			.Include(r => r.RespostasSegmentos)
+		var tentativas = await TentativasAcessiveis(alunoId)
+			.Where(r => r.DitadoId == ditadoId)
 			.OrderBy(r => r.DataRealizacao) // Primeira tentativa primeiro
+			.ThenBy(r => r.Id)
 			.Select(r => new TentativaDitadoResponse
 			{
 				TentativaId = r.Id,
-				DataRealizacao = r.DataRealizacao,
+				DataRealizacao = DateTime.SpecifyKind(r.DataRealizacao, DateTimeKind.Utc),
 				Nota = r.Nota,
 				TotalLacunas = r.RespostasSegmentos.Count,
 				Acertos = r.RespostasSegmentos.Count(rs => rs.Correto),
