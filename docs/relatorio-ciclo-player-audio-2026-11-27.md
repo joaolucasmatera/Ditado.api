@@ -25,3 +25,11 @@ O seletor abre um popover ancorado e oferece 0,75× a 1,25× em passos de 0,05×
 - O cenário usa WAV sintético tocado pelo navegador. A API, a espera e a falha de reprodução são simuladas. A evidência cobre Chrome, com validação independente e publicação pendentes.
 
 Para repetir, execute `npm ci` e `npm run build` na worktree do frontend. Em um terminal, inicie `npm run preview -- --host 127.0.0.1 --port 5187`. Em outro, configure `$env:E2E_BASE_URL='http://127.0.0.1:5187'` e execute `node tests/e2e/player-audio-ditado.e2e.js`.
+
+## Simplificação da tela de realização
+
+O commit frontend `34121bd`, na branch `codex/per86-player-prototipo`, removeu **Perfis**, **Sessões** e **Resultados** do cabeçalho, além do tempo estimado de 5 a 7 minutos. **Sair** continua abrindo a confirmação quando há resposta preenchida.
+
+O build `npm run build` e o E2E completo `node tests/e2e/player-audio-ditado.e2e.js` passaram. A demonstração em Chrome conferiu a remoção, o cancelamento da saída sem perder a resposta e o fluxo completo do player a 390 px e no desktop, incluindo reprodução, velocidade e replay. A demonstração automatizada usou áudio sintético e API simulada.
+
+O preview foi deixado disponível em `http://127.0.0.1:5187/aluno`. A rota de realização respondeu HTTP 200 e o proxy da API retornou HTTP 401 na consulta sem sessão. O teste manual no preview requer login de aluno. A publicação e o QA independente seguem pendentes.
