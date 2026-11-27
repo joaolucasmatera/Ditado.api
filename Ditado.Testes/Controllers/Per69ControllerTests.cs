@@ -79,11 +79,9 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         var escritas = new[] { "chegou", "xave", "portao", "pasou", "canpo", "tocou", "cafe" };
         var respostas = leitura.Segmentos.Where(s => s.SegmentoId.HasValue)
             .Select((s, i) => new { segmentoId = s.SegmentoId, resposta = escritas[i] }).ToArray();
-        var inicial = Assert.IsType<ResultadoDitadoResponse>(
-            await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", new { respostas }));
-        Assert.All(inicial.Detalhes, d => Assert.Equal("Pendente", d.EstadoAnaliseLlm));
-        var regra = Assert.Single(inicial.Detalhes[6].Classificacoes);
-        Assert.Equal(("Codigo", acentuacao), (regra.Origem, regra.ErroCatalogoId));
+        var inicial = Assert.IsType<ResultadoAlunoResponse>(
+            await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", new { respostas }));
+        Assert.All(inicial.Detalhes, d => Assert.Equal("Aguardando", d.EstadoDica));
 
         // Simula uma alteração na origem após o enfileiramento para testar a independência da cópia congelada.
         var catalogado = await db.ErrosCatalogo.SingleAsync(e => e.Id == ids[0]);
@@ -96,20 +94,22 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         Assert.True(await processor.ProcessNextAsync(default));
         Assert.Equal(chamadasAntes + 1, factory.Router.Chamadas);
         var resultadoUrl = $"/api/Alunos/tentativas/{inicial.RespostaDitadoId}/resultado";
-        var final = Assert.IsType<ResultadoDitadoResponse>(await GetAsync<ResultadoDitadoResponse>(resultadoUrl));
+        var final = Assert.IsType<ResultadoAlunoResponse>(await GetAsync<ResultadoAlunoResponse>(resultadoUrl));
         Assert.Equal(14.29m, final.Nota);
         Assert.Equal(inicial.Nota, final.Nota);
         Assert.Equal(7, final.Detalhes.Count);
-        Assert.All(final.Detalhes, d => Assert.Equal("Concluida", d.EstadoAnaliseLlm));
-        Assert.All(final.Detalhes.Zip(inicial.Detalhes), par =>
-            Assert.Equal(par.Second.Classificacoes, par.First.Classificacoes.Where(c => c.Origem == "Codigo")));
-        var achados = final.Detalhes.Take(5).Select(d =>
-            Assert.Single(d.Classificacoes.Where(c => c.Origem == "LLM"))).ToArray();
-        Assert.Equal(ids, achados.Select(a => a.ErroCatalogoId));
-        Assert.Empty(final.Detalhes[5].Classificacoes);
-        Assert.Equal(regra, Assert.Single(final.Detalhes[6].Classificacoes));
-        var relido = await GetAsync<ResultadoDitadoResponse>(resultadoUrl);
+        Assert.All(final.Detalhes, d => Assert.Null(d.EstadoDica));
+        var relido = await GetAsync<ResultadoAlunoResponse>(resultadoUrl);
         Assert.Equal(JsonSerializer.Serialize(final), JsonSerializer.Serialize(relido));
+
+        AdicionarTokenAutorizacao(professor.Token);
+        var historico = Assert.Single((await GetAsync<List<TentativaAlunoProfessorDto>>(
+            $"/api/Professores/turmas/{turma.Id}/alunos/{aluno.Id}/ditados/{ditado.Id}/tentativas"))!).Resultado;
+        var achados = historico.Detalhes.Take(5).Select(d => Assert.Single(d.Classificacoes, c => c.Origem == "LLM"));
+        Assert.Equal(ids, achados.Select(a => a.ErroCatalogoId));
+        Assert.Empty(historico.Detalhes[5].Classificacoes);
+        var regra = Assert.Single(historico.Detalhes[6].Classificacoes);
+        Assert.Equal(("Codigo", acentuacao), (regra.Origem, regra.ErroCatalogoId));
 
         var trilha = await db.Set<LlmTentativaProvedor>().AsNoTracking()
             .SingleAsync(t => db.LlmAnalisesTarefas.Any(a => a.Id == t.LlmAnaliseTarefaId &&
@@ -142,10 +142,13 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         await db.SaveChangesAsync();
 
         AdicionarTokenAutorizacao(professor.Token);
+        const string dicaLlm = "Quando são várias pessoas, escreva chegaram.";
+        const string dicaCodigo = "A palavra café leva acento no e.";
         var docente = Assert.IsType<ErroPublicadoResponse>(await PostAsync<ErroPublicadoResponse>("/api/ErrosCatalogo", new
         {
             nome = "Concordância verbal sintética",
             descricao = "Marque somente o verbo que não concorda com o sujeito escrito na mesma frase.",
+            observacaoPedagogica = dicaLlm,
             categoriaPedagogica = new { codigo = "NAO_ORTOGRAFICO", nome = "Concordância verbal" },
             nivel = 1
         }));
@@ -167,21 +170,26 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         var escritas = new[] { "cafe", "chegou", "tocou" };
         var respostas = leitura.Segmentos.Where(s => s.SegmentoId.HasValue)
             .Select((s, i) => new { segmentoId = s.SegmentoId, resposta = escritas[i] }).ToArray();
-        var inicial = Assert.IsType<ResultadoDitadoResponse>(
-            await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", new { respostas }));
-        Assert.Equal(33.33m, inicial.Nota);
-        var achadoTradicional = Assert.Single(inicial.Detalhes[0].Classificacoes);
-        Assert.Equal(("Codigo", (int?)TipoErro.Acentuacao), (achadoTradicional.Origem, achadoTradicional.TipoErro));
-        Assert.Equal(new CategoriaPedagogicaDto("HIBRIDO_ACENTUACAO", "Acentuação", "Híbrida"), achadoTradicional.CategoriaPedagogica);
-        Assert.All(inicial.Detalhes, d => Assert.Equal("Pendente", d.EstadoAnaliseLlm));
-        Assert.Empty(inicial.Detalhes[1].Classificacoes);
-
         var definicaoTradicional = await db.ErrosCatalogo.SingleAsync(e => e.Id == acentuacao);
+        definicaoTradicional.ObservacaoPedagogica = dicaCodigo;
+        await db.SaveChangesAsync();
+
+        var respostaInicial = await PostAsyncRaw($"{url}/submeter", new { respostas });
+        Assert.Equal(HttpStatusCode.OK, respostaInicial.StatusCode);
+        var corpoInicial = await respostaInicial.Content.ReadFromJsonAsync<JsonElement>();
+        var inicial = Assert.IsType<ResultadoAlunoResponse>(corpoInicial.Deserialize<ResultadoAlunoResponse>(JsonSerializerOptions.Web));
+        Assert.Equal(33.33m, inicial.Nota);
+        Assert.Equal(dicaCodigo, Assert.Single(inicial.Detalhes[0].Dicas));
+        Assert.All(inicial.Detalhes, d => Assert.Equal("Aguardando", d.EstadoDica));
+        Assert.Empty(inicial.Detalhes[1].Dicas);
+        AssertContratoAluno(corpoInicial);
+
         if (caso == "valido")
         {
             var definicaoDocente = await db.ErrosCatalogo.SingleAsync(e => e.Id == docente.Id);
             definicaoDocente.CategoriaPedagogicaCodigo = "ORTOGRAFIA_CONTEXTUAL";
             definicaoDocente.CategoriaPedagogicaNome = null;
+            definicaoDocente.ObservacaoPedagogica = "Dica alterada depois da submissão.";
             definicaoTradicional.CategoriaPedagogicaCodigo = "FONOLOGIA_SEGMENTO";
             await db.SaveChangesAsync();
         }
@@ -192,37 +200,40 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         Assert.False(await processor.ProcessNextAsync(default));
         Assert.Equal(chamadasAntes + 1, factory.Router.Chamadas);
         var tentativaUrl = $"/api/Alunos/tentativas/{inicial.RespostaDitadoId}/resultado";
-        var final = Assert.IsType<ResultadoDitadoResponse>(await GetAsync<ResultadoDitadoResponse>(tentativaUrl));
-        var relido = Assert.IsType<ResultadoDitadoResponse>(await GetAsync<ResultadoDitadoResponse>(tentativaUrl));
+        var final = Assert.IsType<ResultadoAlunoResponse>(await GetAsync<ResultadoAlunoResponse>(tentativaUrl));
+        var relido = Assert.IsType<ResultadoAlunoResponse>(await GetAsync<ResultadoAlunoResponse>(tentativaUrl));
         Assert.Equal(JsonSerializer.Serialize(final), JsonSerializer.Serialize(relido));
+        AssertContratoAluno(await Client.GetFromJsonAsync<JsonElement>(tentativaUrl));
         Assert.Equal(inicial.Nota, final.Nota);
-        Assert.Equal(inicial.Detalhes[0].Classificacoes, final.Detalhes[0].Classificacoes);
-        Assert.Empty(final.Detalhes[2].Classificacoes);
+        Assert.Equal(dicaCodigo, Assert.Single(final.Detalhes[0].Dicas));
+        Assert.Empty(final.Detalhes[2].Dicas);
         if (caso == "valido")
         {
-            var achado = Assert.Single(final.Detalhes[1].Classificacoes);
-            Assert.Equal(("LLM", docente.Id), (achado.Origem, achado.ErroCatalogoId));
-            Assert.Null(achado.TipoErro);
-            Assert.Equal(new CategoriaPedagogicaDto("NAO_ORTOGRAFICO", "Concordância verbal", null), achado.CategoriaPedagogica);
-            Assert.Null(achado.ModeloLlm);
-            Assert.All(final.Detalhes, d => Assert.Equal("Concluida", d.EstadoAnaliseLlm));
+            Assert.Equal(dicaLlm, Assert.Single(final.Detalhes[1].Dicas));
+            Assert.All(final.Detalhes, d => Assert.Null(d.EstadoDica));
         }
         else
         {
-            Assert.Empty(final.Detalhes[1].Classificacoes);
-            var estados = caso == "indisponivel" ? new[] { "Falha", "Falha", "Falha" } : ["Concluida", "Revisao", "Concluida"];
-            Assert.Equal(estados, final.Detalhes.Select(d => d.EstadoAnaliseLlm));
+            Assert.Empty(final.Detalhes[1].Dicas);
+            string?[] estados = caso == "indisponivel" ? ["Indisponivel", "Indisponivel", "Indisponivel"] : [null, "EmRevisao", null];
+            Assert.Equal(estados, final.Detalhes.Select(d => d.EstadoDica));
         }
 
         AdicionarTokenAutorizacao(professor.Token);
         var historicoUrl = $"/api/Professores/turmas/{turma.Id}/alunos/{aluno.Id}/ditados/{ditado.Id}/tentativas";
         var historico = Assert.Single(Assert.IsType<List<TentativaAlunoProfessorDto>>(
             await GetAsync<List<TentativaAlunoProfessorDto>>(historicoUrl)));
-        Assert.Equal(final.Detalhes.SelectMany(d => d.Classificacoes).Select(c => (c.Origem, c.CategoriaPedagogica)),
-            historico.Resultado.Detalhes.SelectMany(d => d.Classificacoes).Select(c => (c.Origem, c.CategoriaPedagogica)));
+        var achadoTradicional = Assert.Single(historico.Resultado.Detalhes[0].Classificacoes);
+        Assert.Equal(("Codigo", (int?)TipoErro.Acentuacao), (achadoTradicional.Origem, achadoTradicional.TipoErro));
+        Assert.Equal(new CategoriaPedagogicaDto("HIBRIDO_ACENTUACAO", "Acentuação", "Híbrida"), achadoTradicional.CategoriaPedagogica);
+        Assert.Empty(historico.Resultado.Detalhes[2].Classificacoes);
         if (caso == "valido")
         {
-            Assert.NotNull(Assert.Single(historico.Resultado.Detalhes[1].Classificacoes).ModeloLlm);
+            var achado = Assert.Single(historico.Resultado.Detalhes[1].Classificacoes);
+            Assert.Equal(("LLM", docente.Id), (achado.Origem, achado.ErroCatalogoId));
+            Assert.Null(achado.TipoErro);
+            Assert.Equal(new CategoriaPedagogicaDto("NAO_ORTOGRAFICO", "Concordância verbal", null), achado.CategoriaPedagogica);
+            Assert.NotNull(achado.ModeloLlm);
             var resumo = Assert.IsType<DitadoAtribuidoDetalheDto>(await GetAsync<DitadoAtribuidoDetalheDto>(
                 $"/api/Professores/turmas/{turma.Id}/ditados/{ditado.Id}/resultados"));
             Assert.Equal(new[] { ("HIBRIDO_ACENTUACAO", 1), ("NAO_ORTOGRAFICO", 1) },
@@ -267,6 +278,12 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         }
         else
             Assert.Equal(("beta", "alternativo", 3), (trilha.Provedor, trilha.Modelo, trilha.TentativasRouter));
+    }
+    private static void AssertContratoAluno(JsonElement resultado)
+    {
+        Assert.All(resultado.GetProperty("detalhes").EnumerateArray(), detalhe =>
+            Assert.Equal(new[] { "correto", "dicas", "estadoDica", "respostaAusente", "respostaEsperada", "respostaFornecida", "segmentoId" },
+                detalhe.EnumerateObject().Select(p => p.Name).Order()));
     }
 }
 

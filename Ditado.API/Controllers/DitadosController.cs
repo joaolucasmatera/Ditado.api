@@ -240,8 +240,8 @@ public class DitadosController : ControllerBase
 	/// </summary>
 	/// <remarks>
 	/// A submissão registra todas as lacunas apresentadas, inclusive as omitidas.
-	/// A nota e os achados por código retornam imediatamente. Quando habilitada, a análise LLM
-	/// fica pendente e seu resultado pode ser consultado em GET /api/Alunos/tentativas/{tentativaId}/resultado.
+	/// O aluno recebe nota, gabarito, a própria escrita e dicas disponíveis por lacuna.
+	/// Quando houver dicas em preparação, a tentativa pode ser consultada em GET /api/Alunos/tentativas/{tentativaId}/resultado.
 	/// Etapas da correção:
 	/// 1. Recebe as respostas do aluno (apenas para os segmentos tipo "Lacuna")
 	/// 2. Compara com as respostas esperadas (palavras que estavam entre colchetes)
@@ -274,7 +274,7 @@ public class DitadosController : ControllerBase
 	///        ]
 	///     }
 	///     
-	/// **Exemplo de resposta:**
+	/// **Exemplo de resposta para Aluno:**
 	/// 
 	///     {
 	///        "respostaDitadoId": 15,
@@ -285,21 +285,21 @@ public class DitadosController : ControllerBase
 	///        "detalhes": [
 	///           {
 	///              "segmentoId": 2,
-	///              "ordem": 2,
 	///              "respostaFornecida": "cachoro",
 	///              "respostaEsperada": "cachorro",
+	///              "respostaAusente": false,
 	///              "correto": false,
-	///              "tiposErro": ["Regra contextual"],
-	///              "classificacoes": [{"erroCatalogoId": 41, "codigo": "COR01_REGRA_CONTEXTUAL", "nome": "Regra contextual", "tipoErro": 20}]
+	///              "estadoDica": null,
+	///              "dicas": ["Entre duas vogais, escreva RR para o som forte do R."]
 	///           },
 	///           {
 	///              "segmentoId": 4,
-	///              "ordem": 4,
 	///              "respostaFornecida": "gata",
 	///              "respostaEsperada": "gata",
+	///              "respostaAusente": false,
 	///              "correto": true,
-	///              "tiposErro": [],
-	///              "classificacoes": []
+	///              "estadoDica": "Aguardando",
+	///              "dicas": []
 	///           }
 	///        ]
 	///     }
@@ -309,10 +309,8 @@ public class DitadosController : ControllerBase
 	/// - Segmentos tipo "TextoFixo" serão ignorados
 	/// - A ordem das respostas não importa (usa `segmentoId` para mapear)
 	/// - A classificação por código usa os vínculos programados da seleção. A nota continua objetiva.
-	/// - Cada classificação inclui categoriaPedagogica (codigo, nome e familia), ou nula quando ausente.
-	/// - Durante a análise LLM pendente, a resposta já inclui os achados produzidos pelo Código.
+	/// - Professor e Administrador recebem o resultado detalhado das submissões de teste, com classificações e categoriaPedagogica.
 	/// - Em novas tentativas de ditados legados sem seleção, uma resposta incorreta fica não classificada e revisável.
-	/// - Resultados legados mantêm `tiposErro`. Classificações de catálogo incluem ID, código e nome.
 	/// - Ditado com seleção exige participação vigente ou permissão administrativa sobre o ditado.
 	/// </remarks>
 	/// <param name="id">ID do ditado</param>
@@ -325,15 +323,17 @@ public class DitadosController : ControllerBase
 	/// <response code="404">Ditado inexistente ou participação indisponível para a submissão.</response>
 	[HttpPost("{id}/submeter")]
 	[Authorize(Roles = "Administrador,Professor,Aluno")]
-	[ProducesResponseType(typeof(ResultadoDitadoResponse), StatusCodes.Status200OK)]
+	[ProducesResponseType(typeof(ResultadoAlunoResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status400BadRequest)]
 	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
-	public async Task<ActionResult<ResultadoDitadoResponse>> SubmeterResposta(int id, [FromBody] SubmeterRespostaRequest request)
+	public async Task<IActionResult> SubmeterResposta(int id, [FromBody] SubmeterRespostaRequest request)
 	{
 		var alunoId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
-		var resultado = await _ditadoService.SubmeterRespostaAsync(id, request, alunoId);
+		object? resultado = User.IsInRole("Aluno")
+			? await _ditadoService.SubmeterRespostaAlunoAsync(id, request, alunoId)
+			: await _ditadoService.SubmeterRespostaAsync(id, request, alunoId);
 
 		if (resultado == null)
 			return NotFound(new { mensagem = "Ditado não encontrado." });

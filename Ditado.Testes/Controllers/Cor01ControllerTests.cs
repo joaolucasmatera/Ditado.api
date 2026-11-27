@@ -72,9 +72,9 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
             AdicionarTokenAutorizacao(login.Token);
             var realizar = Assert.IsType<DitadoParaRealizarResponse>(await GetAsync<DitadoParaRealizarResponse>($"{url}/realizar"));
             var segmentoId = realizar.Segmentos.First(s => s.SegmentoId.HasValue).SegmentoId!.Value;
-            var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter",
+            var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter",
                 new SubmeterRespostaRequest { Respostas = [new() { SegmentoId = segmentoId, Resposta = "cafe" }] }));
-            Assert.Equal(regraId, Assert.Single(resultado.Detalhes.Single(d => d.SegmentoId == segmentoId).Classificacoes).ErroCatalogoId);
+            Assert.False(Assert.Single(resultado.Detalhes, d => d.SegmentoId == segmentoId).Correto);
         }
     }
 
@@ -115,9 +115,9 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         AdicionarTokenAutorizacao(login.Token);
         var realizar = Assert.IsType<DitadoParaRealizarResponse>(await GetAsync<DitadoParaRealizarResponse>($"{url}/realizar"));
         var segmentoId = realizar.Segmentos.First(s => s.SegmentoId.HasValue).SegmentoId!.Value;
-        var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter",
+        var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter",
             new SubmeterRespostaRequest { Respostas = [new() { SegmentoId = segmentoId, Resposta = "cafe" }] }));
-        Assert.Equal(regraId, Assert.Single(resultado.Detalhes.Single(d => !d.RespostaAusente).Classificacoes).ErroCatalogoId);
+        Assert.False(Assert.Single(resultado.Detalhes, d => !d.RespostaAusente).Correto);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DitadoDbContext>();
@@ -263,17 +263,13 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         Assert.Equal(HttpStatusCode.NotFound, (await PostAsyncRaw($"{url}/submeter", pedido)).StatusCode);
 
         AdicionarTokenAutorizacao(aluno.Token);
-        var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", pedido));
+        var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", pedido));
         Assert.Equal(1, resultado.Acertos);
         Assert.Equal(33.33m, resultado.Nota);
         Assert.Equal("café", resultado.Detalhes[0].RespostaEsperada);
         Assert.Equal("Cafe", resultado.Detalhes[0].RespostaFornecida);
-        Assert.Equal(2, resultado.Detalhes[0].TiposErro.Count);
-        Assert.Contains(resultado.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[0] && c.Nome == "Regra Acentuacao" && c.TipoErro == 2);
-        Assert.Contains(resultado.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[1] && c.TipoErro == 28);
-        Assert.Empty(resultado.Detalhes[1].Classificacoes);
-        Assert.Empty(resultado.Detalhes[1].TiposErro);
-        Assert.Equal(nameof(EstadoClassificacao.NaoClassificado), resultado.Detalhes[1].EstadoClassificacao);
+        Assert.False(resultado.Detalhes[1].Correto);
+        Assert.Empty(resultado.Detalhes[1].Dicas);
         Assert.True(resultado.Detalhes[2].Correto);
 
         var tentativa = await db.RespostaDitados.AsNoTracking().Include(r => r.RespostasSegmentos)
@@ -284,6 +280,14 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
             .Select(t => t.ErroCatalogoId!.Value).Order());
 
         AdicionarTokenAutorizacao(professor.Token);
+        var historico = Assert.Single((await GetAsync<List<TentativaAlunoProfessorDto>>(
+            $"/api/Professores/turmas/{turma.Id}/alunos/{aluno.Id}/ditados/{criado.Id}/tentativas"))!).Resultado;
+        Assert.Equal(2, historico.Detalhes[0].TiposErro.Count);
+        Assert.Contains(historico.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[0] && c.Nome == "Regra Acentuacao" && c.TipoErro == 2);
+        Assert.Contains(historico.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[1] && c.TipoErro == 28);
+        Assert.Empty(historico.Detalhes[1].Classificacoes);
+        Assert.Empty(historico.Detalhes[1].TiposErro);
+        Assert.Equal(nameof(EstadoClassificacao.NaoClassificado), historico.Detalhes[1].EstadoClassificacao);
         var bloqueado = await Client.PutAsJsonAsync(url, new { erroCatalogoIds = new[] { regras[2] } });
         Assert.Equal(HttpStatusCode.BadRequest, bloqueado.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Client.PutAsJsonAsync(url, new { titulo = "Título atualizado" })).StatusCode);
@@ -379,11 +383,8 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         {
             Respostas = [new() { SegmentoId = lacunas[1], Resposta = "pato" }, new() { SegmentoId = lacunas[2], Resposta = "gato" }]
         };
-        var anterior = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", pedido));
-        var classificacao = Assert.Single(anterior.Detalhes.Single(d => d.SegmentoId == lacunas[1]).Classificacoes);
+        var anterior = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", pedido));
         Assert.True(anterior.Detalhes.Single(d => d.SegmentoId == lacunas[0]).RespostaAusente);
-        Assert.Equal(erroId, classificacao.ErroCatalogoId);
-        Assert.Equal((int)TipoErro.ComplexidadeSilabica, classificacao.TipoErro);
 
         AdicionarTokenAutorizacao(await ObterTokenAdminAsync());
         Assert.Equal(HttpStatusCode.NoContent, (await PostAsyncRaw($"/api/ErrosCatalogo/{erroId}/arquivar", new { })).StatusCode);
@@ -394,9 +395,9 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsyncRaw($"/api/Turmas/{novaTurma.Id}/ditados", atribuicao)).StatusCode);
 
         AdicionarTokenAutorizacao(aluno.Token);
-        var nova = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", pedido));
+        var nova = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", pedido));
         Assert.Equal(33.33m, nova.Nota);
-        Assert.Equal(classificacao, Assert.Single(nova.Detalhes.Single(d => d.SegmentoId == lacunas[1]).Classificacoes));
+        Assert.Equal(anterior.Detalhes[1].Correto, nova.Detalhes[1].Correto);
 
         var aplicacao = await db.AplicacoesDitados.AsNoTracking().SingleAsync(a => a.DitadoId == ditado.Id);
         var tentativas = await db.RespostaDitados.AsNoTracking().Where(r => r.DitadoId == ditado.Id)
@@ -441,18 +442,16 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         AdicionarTokenAutorizacao(aluno.Token);
         var url = $"/api/Ditados/{ditado.Id}";
         Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw($"{url}/realizar")).StatusCode);
-        var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter",
+        var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter",
             new SubmeterRespostaRequest
             {
                 Respostas = [new() { SegmentoId = lacuna.Id, Resposta = "cafe" }, new() { SegmentoId = outraLacuna.Id, Resposta = "gato" }]
             }));
         Assert.Equal(50m, resultado.Nota);
         Assert.Equal(1, resultado.Acertos);
-        Assert.Equal(nameof(EstadoClassificacao.NaoClassificado), resultado.Detalhes[0].EstadoClassificacao);
-        Assert.Null(resultado.Detalhes[0].MetodoClassificacao);
-        Assert.Empty(resultado.Detalhes[0].TiposErro);
-        Assert.Empty(resultado.Detalhes[0].Classificacoes);
-        Assert.Equal(nameof(EstadoClassificacao.NaoSeAplica), resultado.Detalhes[1].EstadoClassificacao);
+        Assert.False(resultado.Detalhes[0].Correto);
+        Assert.Empty(resultado.Detalhes[0].Dicas);
+        Assert.True(resultado.Detalhes[1].Correto);
 
         var tentativas = await db.RespostaDitados.AsNoTracking().Where(r => r.DitadoId == ditado.Id)
             .Include(r => r.RespostasSegmentos).ThenInclude(r => r.TiposErro).ToListAsync();
@@ -493,7 +492,12 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         var submissao = paths.GetProperty("/api/Ditados/{id}/submeter").GetProperty("post");
         var resultado = paths.GetProperty("/api/Alunos/tentativas/{tentativaId}/resultado").GetProperty("get");
         Assert.Contains("categoriaPedagogica", submissao.GetProperty("description").GetString());
-        Assert.Contains("categoriaPedagogica", resultado.GetProperty("description").GetString());
+        Assert.Contains("estadoDica", resultado.GetProperty("description").GetString());
+        var detalheAluno = schemas.GetProperty("DetalheRespostaAlunoDto").GetProperty("properties");
+        Assert.True(detalheAluno.TryGetProperty("dicas", out _));
+        Assert.False(detalheAluno.TryGetProperty("classificacoes", out _));
+        Assert.Contains(submissao.GetProperty("responses").GetProperty("200").GetProperty("content").EnumerateObject(),
+            tipo => tipo.Value.GetProperty("schema").GetProperty("anyOf").GetArrayLength() == 2);
         Assert.Contains("legados sem seleção", submissao.GetProperty("description").GetString());
         var cadastro = swagger.GetProperty("paths").GetProperty("/api/Usuarios/alunos-manual").GetProperty("post");
         Assert.Contains("E12-T34-N003", cadastro.GetProperty("description").GetString());

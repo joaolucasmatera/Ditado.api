@@ -37,6 +37,29 @@ internal static class ResultadoTentativa
     private static CategoriaPedagogicaDto? LerCategoriaGravada(string? codigo, string? nome, string? familia) =>
         codigo != null && nome != null ? new(codigo, nome, familia) : null;
 
+    public static ResultadoAlunoResponse MapearAluno(RespostaDitado tentativa)
+    {
+        var detalhes = tentativa.RespostasSegmentos.OrderBy(s => s.Segmento.Ordem).Select(s => new DetalheRespostaAlunoDto(
+            s.SegmentoId, s.RespostaFornecida, s.RespostaEsperada ?? s.Segmento.Conteudo, s.RespostaAusente,
+            s.Correto, s.AnaliseLlm?.Estado switch
+            {
+                LlmAnaliseEstado.Pendente or LlmAnaliseEstado.Processando => "Aguardando",
+                LlmAnaliseEstado.Revisao => "EmRevisao",
+                LlmAnaliseEstado.Falha => "Indisponivel",
+                _ => null
+            },
+            s.Correto ? [] : Dicas(s))).ToList();
+        var acertos = detalhes.Count(d => d.Correto);
+        return new(tentativa.Id, tentativa.Nota, detalhes.Count, acertos, detalhes.Count - acertos, detalhes);
+    }
+
+    private static List<string> Dicas(RespostaSegmento resposta) =>
+        resposta.TiposErro.Select(t => t.ErroCatalogo?.ObservacaoPedagogica)
+            .Concat(resposta.AnaliseLlm?.Candidatos.Where(c => c.Estado == LlmCandidatoEstado.Correspondente)
+                .Select(c => c.ObservacaoPedagogica) ?? [])
+            .Select(dica => dica?.Trim()).OfType<string>().Where(dica => dica.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+
     public static ResultadoDitadoResponse Mapear(RespostaDitado tentativa, bool incluirModeloLlm = false)
     {
         var detalhes = tentativa.RespostasSegmentos.OrderBy(s => s.Segmento.Ordem).Select(s => new DetalheRespostaDto

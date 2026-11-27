@@ -13,9 +13,9 @@ public sealed class ResultadoAlunoController(AlunoService alunoService) : Contro
 {
     /// <summary>Consulta a correção de uma tentativa do aluno autenticado.</summary>
     /// <remarks>
-    /// Requer vínculo ativo na escola registrada na tentativa. Inclui nota, respostas e estado da análise LLM.
-    /// Cada achado inclui categoriaPedagogica (codigo, nome e familia) gravada na correção.
-    /// A categoria é nula para achados sem mapeamento ou sem registro histórico. A família é nula em categorias não ortográficas.
+    /// Requer vínculo ativo na escola registrada na tentativa. Inclui nota, gabarito, escrita do aluno
+    /// e dicas do catálogo para lacunas incorretas. Quando ausentes, as dicas são uma lista vazia.
+    /// estadoDica indica Aguardando, EmRevisao ou Indisponivel. Nos demais casos é nulo.
     /// </remarks>
     /// <param name="tentativaId">Identificador retornado na submissão ou no histórico.</param>
     /// <response code="200">Resultado da tentativa.</response>
@@ -23,11 +23,11 @@ public sealed class ResultadoAlunoController(AlunoService alunoService) : Contro
     /// <response code="403">Perfil diferente de Aluno.</response>
     /// <response code="404">Tentativa indisponível ao aluno.</response>
     [HttpGet("{tentativaId:int}/resultado")]
-    [ProducesResponseType(typeof(ResultadoDitadoResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ResultadoAlunoResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ResultadoDitadoResponse>> ObterMeuResultado(int tentativaId)
+    public async Task<ActionResult<ResultadoAlunoResponse>> ObterMeuResultado(int tentativaId)
     {
         var alunoId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var resultado = await alunoService.ObterMeuResultadoAsync(alunoId, tentativaId);

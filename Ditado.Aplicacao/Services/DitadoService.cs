@@ -150,6 +150,18 @@ public class DitadoService
 
 	public async Task<ResultadoDitadoResponse?> SubmeterRespostaAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
 	{
+		var tentativa = await GravarRespostaAsync(ditadoId, request, alunoId);
+		return tentativa is null ? null : ResultadoTentativa.Mapear(tentativa);
+	}
+
+	public async Task<ResultadoAlunoResponse?> SubmeterRespostaAlunoAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
+	{
+		var tentativa = await GravarRespostaAsync(ditadoId, request, alunoId);
+		return tentativa is null ? null : ResultadoTentativa.MapearAluno(tentativa);
+	}
+
+	private async Task<RespostaDitado?> GravarRespostaAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
+	{
 		await using var transacao = await SelecaoErrosCatalogo.BloquearDitadoAsync(_context, ditadoId);
 		var ditado = await _context.Ditados
 			.Include(d => d.Segmentos)
@@ -288,7 +300,7 @@ public class DitadoService
 		if (transacao != null)
 			await transacao.CommitAsync();
 
-		return ResultadoTentativa.Mapear(respostaDitado);
+		return respostaDitado;
 	}
 
 	public async Task<List<DitadoResponse>> ListarDitadosAsync(int? usuarioId = null, TipoUsuario? tipoUsuario = null)

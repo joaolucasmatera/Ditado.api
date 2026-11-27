@@ -132,9 +132,9 @@ public sealed class ProfessorHistoricoControllerTests : TesteIntegracaoBase
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsyncRaw(url)).StatusCode);
         AdicionarTokenAutorizacao(aluno.Token);
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsyncRaw(url)).StatusCode);
-        var resultadoAluno = Assert.IsType<ResultadoDitadoResponse>(await GetAsync<ResultadoDitadoResponse>(
+        var resultadoAluno = Assert.IsType<ResultadoAlunoResponse>(await GetAsync<ResultadoAlunoResponse>(
             $"/api/Alunos/tentativas/{recente.Id}/resultado"));
-        Assert.Equal(categoriaGravada, Assert.Single(resultadoAluno.Detalhes[2].Classificacoes).CategoriaPedagogica);
+        Assert.Empty(resultadoAluno.Detalhes[2].Dicas);
         RemoverTokenAutorizacao();
         Assert.Equal(HttpStatusCode.Unauthorized, (await GetAsyncRaw(url)).StatusCode);
         using var swagger = JsonDocument.Parse(await Client.GetStringAsync("/swagger/v1/swagger.json"));

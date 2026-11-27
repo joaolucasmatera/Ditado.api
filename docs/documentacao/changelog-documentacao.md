@@ -1,5 +1,10 @@
 # Changelog da documentação
 
+## 27/11/2026 — Dicas no resultado do aluno e criação de turma no cadastro
+
+- Atualizada a especificação de resultados para refletir a decisão de mostrar escrita, resposta certa e dicas ao aluno e manter a classificação detalhada na visão do professor.
+- Documentado o atalho da PER-68 que cria e seleciona uma turma durante o cadastro manual. [Relatório do ciclo](../relatorio-ciclo-resultado-aluno-e-cadastro-turma-2026-11-27.md)
+
 ## 26/11/2026 — Limite de saída da API no Router
 
 - Registrado que `Llm__MaxOutputTokens=0` omite o limite de geração imposto pela API ao Free-LLM Router. O Router e o modelo mantêm seus limites. A leitura limitada e o tratamento de truncamento foram validados por testes focados. [Configuração e validação](../epicos/per69-piloto-free-llm-router.md#limite-de-saída-no-router)
