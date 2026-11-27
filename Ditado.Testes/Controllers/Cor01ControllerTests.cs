@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.DTOs.Marketplace;
@@ -17,6 +18,45 @@ namespace Ditado.Testes.Controllers;
 
 public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIntegracaoBase(factory)
 {
+    [Fact]
+    public async Task PreviaCsvReconheceCabecalhoComSublinhadoEPreservaMatricula()
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        const string csv = """
+            numero_chamada,matricula,nome
+            01,00042,Ana de teste
+            999,M-23,Bruno de teste
+            1.5,00050,Carla de teste
+            ,00051,Daniel de teste
+            texto,00052,Elisa de teste
+            1000,00053,Fabio de teste
+            +20,00054,Gael de teste
+            22,00055,Ia
+            23,123456789012345678901,Hugo de teste
+            """;
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(csv, Encoding.UTF8, "text/csv"), "arquivo", "chamada.csv");
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        var linhas = Assert.IsType<List<ImportarAlunoLinhaResponse>>(
+            await resposta.Content.ReadFromJsonAsync<List<ImportarAlunoLinhaResponse>>());
+
+        Assert.Equal(9, linhas.Count);
+        Assert.Equal((1, "Ana de teste", "00042", true),
+            (linhas[0].NumeroChamada!.Value, linhas[0].Nome, linhas[0].Matricula, linhas[0].Valida));
+        Assert.Equal((999, "Bruno de teste", "M-23", true),
+            (linhas[1].NumeroChamada!.Value, linhas[1].Nome, linhas[1].Matricula, linhas[1].Valida));
+        Assert.All(linhas.Skip(2).Take(5), linha =>
+        {
+            Assert.False(linha.Valida);
+            Assert.Null(linha.NumeroChamada);
+            Assert.Contains("1 a 999", Assert.Single(linha.Pendencias));
+        });
+        Assert.Contains("nome", Assert.Single(linhas[7].Pendencias));
+        Assert.Contains("matrícula", Assert.Single(linhas[8].Pendencias));
+    }
+
     [Fact]
     public async Task CadastroComNomesLongosGeraCodigosDistintosEPermiteAcessoDosDoisAlunos()
     {

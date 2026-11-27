@@ -379,12 +379,23 @@ public class UsuariosController : ControllerBase
 		catch (InvalidOperationException ex) { return BadRequest(new { mensagem = ex.Message }); }
 	}
 
-	/// <summary>Pré-visualiza uma planilha CSV ou XLS de alunos sem gravar dados.</summary>
+	/// <summary>Pré-visualiza uma planilha CSV, XLS ou XLSX de alunos sem gravar dados.</summary>
+	/// <remarks>
+	/// Exemplo de cabeçalho CSV: numero_chamada,nome,matricula.
+	/// Cada linha retorna chamada inteira de 1 a 999, nome, matrícula opcional e pendências de revisão.
+	/// </remarks>
+	/// <param name="arquivo">Planilha de alunos em multipart/form-data, com cabeçalho e até 1000 linhas.</param>
+	/// <response code="200">Linhas extraídas e pendências de revisão.</response>
+	/// <response code="400">Planilha vazia, extensão inválida ou limite excedido.</response>
+	/// <response code="401">Autenticação necessária.</response>
+	/// <response code="403">Apenas professores e administradores podem importar.</response>
 	[HttpPost("importar-alunos/preview")]
 	[Authorize(Roles = "Professor,Administrador")]
 	[RequestSizeLimit(10_000_000)]
 	[ProducesResponseType(typeof(IReadOnlyList<ImportarAlunoLinhaResponse>), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status400BadRequest)]
+	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	public async Task<ActionResult<IReadOnlyList<ImportarAlunoLinhaResponse>>> ImportarAlunosPreview(IFormFile arquivo)
 	{
 		if (arquivo is null || arquivo.Length == 0) return BadRequest(new { mensagem = "Arquivo vazio." });
@@ -405,13 +416,17 @@ public class UsuariosController : ControllerBase
 		{
 			var row = table.Rows[i];
 			var nome = Valor(row, table, "nome");
-			var chamadaTexto = Valor(row, table, "número da chamada", "numero da chamada", "chamada");
+			var chamadaTexto = Valor(row, table, "número da chamada", "numero da chamada", "número chamada", "numero chamada", "chamada");
 			var matricula = Valor(row, table, "matrícula", "matricula");
 			var turma = Valor(row, table, "turma");
 			var pendencias = new List<string>();
-			if (string.IsNullOrWhiteSpace(nome)) pendencias.Add("Nome obrigatório");
-			if (!int.TryParse(chamadaTexto, NumberStyles.Integer, CultureInfo.InvariantCulture, out var chamada) || chamada < 1) pendencias.Add("Número da chamada inválido");
-			rows.Add(new ImportarAlunoLinhaResponse { Linha = i + 2, Nome = nome, NumeroChamada = chamada > 0 ? chamada : null, Matricula = matricula, Turma = turma, Valida = pendencias.Count == 0, Pendencias = pendencias.ToArray() });
+			var chamadaValida = int.TryParse(chamadaTexto, NumberStyles.None, CultureInfo.InvariantCulture, out var chamada)
+				&& chamada is >= 1 and <= 999;
+			if (!chamadaValida) pendencias.Add("Informe um número da chamada inteiro de 1 a 999.");
+			if (nome is not { Length: >= 3 and <= 200 }) pendencias.Add("Informe um nome de 3 a 200 caracteres.");
+			if (matricula is { Length: > 20 }) pendencias.Add("A matrícula deve ter até 20 caracteres.");
+			rows.Add(new ImportarAlunoLinhaResponse { Linha = i + 2, Nome = nome, NumeroChamada = chamadaValida ? chamada : null,
+				Matricula = matricula, Turma = turma, Valida = pendencias.Count == 0, Pendencias = pendencias.ToArray() });
 		}
 		return Ok(rows);
 	}
@@ -420,7 +435,7 @@ public class UsuariosController : ControllerBase
 	{
 		foreach (DataColumn col in table.Columns)
 		{
-			var normalizado = col.ColumnName.Trim().ToLowerInvariant();
+			var normalizado = col.ColumnName.Replace('_', ' ').Trim().ToLowerInvariant();
 			if (nomes.Any(n => normalizado == n)) return row[col]?.ToString()?.Trim();
 		}
 		return null;
