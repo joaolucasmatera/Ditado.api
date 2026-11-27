@@ -10,4 +10,18 @@ A velocidade é aplicada a `HTMLMediaElement.playbackRate`, no próprio navegado
 - `node tests/e2e/player-audio-ditado.e2e.js` passou no Chrome em preview isolado do frontend compilado, com viewport de 360 px. O teste gerou áudio WAV sintético e conferiu nome e foco do botão, Enter e Espaço, as três opções do seletor, a taxa real do elemento, a posição ao pausar e retomar, o fim da reprodução e os controles desativados quando falta áudio.
 - A API da sessão de teste foi simulada. A publicação e a validação independente de QA seguem pendentes.
 
-A busca no Linear não encontrou uma tarefa correspondente a esta melhoria. A evidência fica neste relatório para vinculação quando houver uma tarefa identificada.
+A entrega inicial foi registrada na [PER-86](https://linear.app/joaomoutinho/issue/PER-86/ditado-unificar-tocar-e-pausar-e-oferecer-tres-velocidades).
+
+## Evolução do player
+
+O commit `adc151a` da branch frontend `codex/per86-player-prototipo` parte de `origin/develop` em `f246da3`. `src/views/RealizarDitado.vue` reúne **Ouvir**, **Pausar** e **Ouvir de novo** na mesma ação. No desktop, os controles ficam na mesma linha. A 390 px, a barra de posição ocupa a segunda linha e os controles mantêm área de toque de 48 px. Ao terminar, a barra fica cheia e **Ouvir de novo** volta ao início.
+
+O seletor abre um popover ancorado e oferece 0,75× a 1,25× em passos de 0,05×, com marca em 1×. O valor exibido acompanha o arraste e a velocidade do áudio muda ao soltar. Toque e setas aplicam o ajuste no mesmo ponto da reprodução. Esc fecha o popover e devolve o foco. A entrada dura 160 ms e a saída dura 120 ms. A preferência de movimento reduzido retira a transição. Após 300 ms de espera, o cartão indica o carregamento. A falha exibe **Tentar de novo** e preserva as respostas digitadas.
+
+### Evidências
+
+- `npm run build` passou com Vite 5.4.21 e 694 módulos compilados.
+- `tests/e2e/player-audio-ditado.e2e.js` passou em Chrome no preview isolado em `127.0.0.1:5187`, usando viewport de 390 × 844 e 1280 × 900. Conferiu 1,00×, 0,75×, 1,25×, 0,95× e 1,05×, além de arraste, toque, teclado, Esc, foco, durações da transição e movimento reduzido. Também confirmou posição, pausa e retomada, fim e replay, espera, ausência de áudio e recuperação com resposta preenchida.
+- O cenário usa WAV sintético tocado pelo navegador. A API, a espera e a falha de reprodução são simuladas. A evidência cobre Chrome, com validação independente e publicação pendentes.
+
+Para repetir, execute `npm ci` e `npm run build` na worktree do frontend. Em um terminal, inicie `npm run preview -- --host 127.0.0.1 --port 5187`. Em outro, configure `$env:E2E_BASE_URL='http://127.0.0.1:5187'` e execute `node tests/e2e/player-audio-ditado.e2e.js`.

@@ -6,6 +6,7 @@
 
 ## 27/11/2026 — Controles de áudio do ditado
 
+- Registrada a evolução da PER-86 com player compacto, ajuste de velocidade em passos de 0,05× e recuperação no próprio cartão. O build e o Playwright passaram em 390 px e no desktop. [Evolução e evidências](../relatorio-ciclo-player-audio-2026-11-27.md#evolução-do-player)
 - Registrada na branch de entrega a melhoria do player da tela de realização. O botão alterna entre tocar e pausar, e o seletor oferece três velocidades. O build e o teste em navegador com áudio sintético e teclado foram aprovados. [Relatório de ciclo](../relatorio-ciclo-player-audio-2026-11-27.md)
 
 ## 25/11/2026 — Categoria pedagógica por achado
