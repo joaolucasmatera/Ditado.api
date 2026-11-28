@@ -1,5 +1,10 @@
 # Changelog da documentação
 
+## 27/11/2026 — Cadastro de alunos e listas do Word
+
+- Atualizado o [referencial do projeto](../REFERENCIAL_PROJETO.md) com a página mais compacta, a ordem da revisão e a importação de listas em tabelas do Word na PER-43.
+- O endpoint de prévia documenta CSV, XLS, XLSX, DOC e DOCX no Swagger. Os 22 testes focados validaram, entre outros casos, tabelas do Word 97–2003 e DOCX com dados sintéticos, matrículas com zeros iniciais e arquivos ilegíveis.
+
 ## 27/11/2026 — Dicas no resultado do aluno e criação de turma no cadastro
 
 - Atualizada a especificação de resultados para refletir a decisão de mostrar escrita, resposta certa e dicas ao aluno e manter a classificação detalhada na visão do professor.

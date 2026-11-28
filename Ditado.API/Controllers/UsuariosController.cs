@@ -9,6 +9,7 @@ using ExcelDataReader;
 using System.Globalization;
 using System.Text;
 using System.Data;
+using Ditado.API.Importacao;
 
 namespace Ditado.API.Controllers;
 
@@ -379,12 +380,13 @@ public class UsuariosController : ControllerBase
 		catch (InvalidOperationException ex) { return BadRequest(new { mensagem = ex.Message }); }
 	}
 
-	/// <summary>Pré-visualiza uma planilha CSV, XLS ou XLSX de alunos sem gravar dados.</summary>
+	/// <summary>Pré-visualiza uma lista de chamada em CSV, XLS, XLSX, DOC ou DOCX sem gravar dados.</summary>
 	/// <remarks>
 	/// Exemplo de cabeçalho CSV: numero_chamada,nome,matricula.
+	/// No Word, use uma tabela com os cabeçalhos Chamada, Nome e Matrícula (opcional).
 	/// Cada linha retorna chamada inteira de 1 a 999, nome, matrícula opcional e pendências de revisão.
 	/// </remarks>
-	/// <param name="arquivo">Planilha de alunos em multipart/form-data, com cabeçalho e até 1000 linhas.</param>
+	/// <param name="arquivo">Lista de chamada em multipart/form-data, com cabeçalho e até 1000 linhas.</param>
 	/// <response code="200">Linhas extraídas e pendências de revisão.</response>
 	/// <response code="400">Planilha vazia, extensão inválida ou limite excedido.</response>
 	/// <response code="401">Autenticação necessária.</response>
@@ -400,23 +402,43 @@ public class UsuariosController : ControllerBase
 	{
 		if (arquivo is null || arquivo.Length == 0) return BadRequest(new { mensagem = "Arquivo vazio." });
 		var extensao = Path.GetExtension(arquivo.FileName).ToLowerInvariant();
-		if (extensao is not ".csv" and not ".xls" and not ".xlsx") return BadRequest(new { mensagem = "Use arquivo .csv, .xls ou .xlsx." });
+		var documentoWord = extensao is ".doc" or ".docx";
+		if (!documentoWord && extensao is not ".csv" and not ".xls" and not ".xlsx")
+			return BadRequest(new { mensagem = "Use um arquivo CSV, XLS, XLSX, DOC ou DOCX." });
 		if (arquivo.Length > 10_000_000) return BadRequest(new { mensagem = "Arquivo excede 10 MB." });
 		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 		await using var stream = arquivo.OpenReadStream();
-		using var reader = extensao == ".csv"
-			? ExcelReaderFactory.CreateCsvReader(stream, new ExcelReaderConfiguration { AutodetectSeparators = new[] { ',', ';', '\t' }, FallbackEncoding = Encoding.UTF8 })
-			: ExcelReaderFactory.CreateReader(stream);
-		var data = reader.AsDataSet(new ExcelDataSetConfiguration { ConfigureDataTable = _ => new ExcelDataTableConfiguration { UseHeaderRow = true } });
-		var table = data.Tables.Count == 0 ? null : data.Tables[0];
-		if (table is null) return BadRequest(new { mensagem = "Nenhuma planilha encontrada." });
-		if (table.Rows.Count > 1000) return BadRequest(new { mensagem = "A planilha pode conter no máximo 1000 linhas." });
+		DataTable? table;
+		if (documentoWord)
+		{
+			try
+			{
+				table = TabelaChamada.LerWord(stream, extensao);
+			}
+			catch (Exception erro) when (erro is not (OutOfMemoryException or OperationCanceledException))
+			{
+				return BadRequest(new { mensagem = "Não foi possível ler o arquivo do Word. Verifique se ele abre e tente novamente." });
+			}
+			if (table is null)
+				return BadRequest(new { mensagem = "Inclua uma tabela com os cabeçalhos Chamada e Nome no arquivo do Word." });
+		}
+		else
+		{
+			using var reader = extensao == ".csv"
+				? ExcelReaderFactory.CreateCsvReader(stream, new ExcelReaderConfiguration { AutodetectSeparators = new[] { ',', ';', '\t' }, FallbackEncoding = Encoding.UTF8 })
+				: ExcelReaderFactory.CreateReader(stream);
+			var data = reader.AsDataSet(new ExcelDataSetConfiguration { ConfigureDataTable = _ => new ExcelDataTableConfiguration { UseHeaderRow = true } });
+			table = data.Tables.Count == 0 ? null : data.Tables[0];
+			if (table is null) return BadRequest(new { mensagem = "Nenhuma planilha encontrada." });
+		}
+		if (table.Rows.Count > TabelaChamada.LimiteLinhas)
+			return BadRequest(new { mensagem = "A lista de chamada pode conter no máximo 1000 linhas." });
 		var rows = new List<ImportarAlunoLinhaResponse>();
 		for (var i = 0; i < table.Rows.Count; i++)
 		{
 			var row = table.Rows[i];
-			var nome = Valor(row, table, "nome");
-			var chamadaTexto = Valor(row, table, "número da chamada", "numero da chamada", "número chamada", "numero chamada", "chamada");
+			var nome = Valor(row, table, TabelaChamada.CabecalhosNome);
+			var chamadaTexto = Valor(row, table, TabelaChamada.CabecalhosChamada);
 			var matricula = Valor(row, table, "matrícula", "matricula");
 			var turma = Valor(row, table, "turma");
 			var pendencias = new List<string>();
@@ -435,7 +457,7 @@ public class UsuariosController : ControllerBase
 	{
 		foreach (DataColumn col in table.Columns)
 		{
-			var normalizado = col.ColumnName.Replace('_', ' ').Trim().ToLowerInvariant();
+			var normalizado = TabelaChamada.NormalizarCabecalho(col.ColumnName);
 			if (nomes.Any(n => normalizado == n)) return row[col]?.ToString()?.Trim();
 		}
 		return null;

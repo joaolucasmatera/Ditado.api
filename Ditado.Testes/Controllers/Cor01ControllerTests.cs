@@ -57,6 +57,59 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         Assert.Contains("matrícula", Assert.Single(linhas[8].Pendencias));
     }
 
+    [Theory]
+    [InlineData("doc")]
+    [InlineData("docx")]
+    public async Task PreviaWordImportaTabelaComMatriculaEDeixaCamposAusentesParaRevisao(string extensao)
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        var nome = $"chamada.{extensao}";
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ImportacaoAlunos", nome))), "arquivo", nome);
+
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        var linhas = Assert.IsType<List<ImportarAlunoLinhaResponse>>(
+            await resposta.Content.ReadFromJsonAsync<List<ImportarAlunoLinhaResponse>>());
+        Assert.Collection(linhas,
+            linha => Assert.Equal((2, (int?)1, "Ana de Teste", "00042", true),
+                (linha.Linha, linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)),
+            linha => Assert.Equal(((int?)999, "João de Teste", "", true),
+                (linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)),
+            linha =>
+            {
+                Assert.False(linha.Valida);
+                Assert.Null(linha.NumeroChamada);
+                Assert.Equal("", linha.Nome);
+                Assert.Equal("00045", linha.Matricula);
+            },
+            linha =>
+            {
+                Assert.False(linha.Valida);
+                Assert.Null(linha.NumeroChamada);
+                Assert.Equal("Carla de Teste", linha.Nome);
+            });
+    }
+
+    [Theory]
+    [InlineData("doc")]
+    [InlineData("docx")]
+    public async Task PreviaWordRejeitaArquivoIlegivelComMensagemDeValidacao(string extensao)
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent("conteúdo de teste"), "arquivo", $"invalido.{extensao}");
+
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, resposta.StatusCode);
+        var erro = await resposta.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("Não foi possível ler o arquivo do Word", erro.GetProperty("mensagem").GetString());
+    }
+
     [Fact]
     public async Task CadastroComNomesLongosGeraCodigosDistintosEPermiteAcessoDosDoisAlunos()
     {
