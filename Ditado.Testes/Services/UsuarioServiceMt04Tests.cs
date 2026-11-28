@@ -1,4 +1,5 @@
 using Ditado.Aplicacao.Services;
+using Ditado.Aplicacao.DTOs.Usuarios;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Infra.Data;
@@ -109,6 +110,40 @@ public sealed class UsuarioServiceMt04Tests : IDisposable
         Assert.Contains("antes=True; depois=False", eventos[1].Motivo);
         Assert.False(await _service.AlterarAdministradorGeralAsync(alvo.Id, false, ator.Id, "repetição", "corr-3"));
         Assert.Equal(3, await _context.AuditoriaEventos.CountAsync());
+    }
+
+    [Fact]
+    public async Task CadastroProfessorEmEscolaExistente_CriaPendenciaEVinculoProfessor()
+    {
+        _context.Escolas.Add(new Escola { Id = 7, Nome = "Escola existente", Codigo = "ESC-EXISTENTE", Ativa = true });
+        await _context.SaveChangesAsync();
+
+        var criado = await _service.CadastrarProfessorAsync(new CadastroProfessorRequest
+        {
+            Nome = "Professor pendente",
+            Login = "professor-pendente@teste.local",
+            Senha = "senha123",
+            OpcaoEscola = "SelecionarExistente",
+            EscolaId = 7
+        });
+
+        var usuario = await _context.Usuarios.SingleAsync(u => u.Id == criado.Id);
+        var vinculo = await _context.VinculosEscolares.SingleAsync(v => v.UsuarioId == criado.Id && v.EscolaId == 7);
+        Assert.Equal(TipoUsuario.AcessoSolicitado, usuario.Tipo);
+        Assert.False(usuario.Ativo);
+        Assert.Equal(PapelEscolar.Professor, vinculo.Papel);
+        Assert.False(vinculo.Ativo);
+
+        var administrador = new Usuario { Nome = "Administrador", Login = "admin-aprovacao@teste.local", SenhaHash = "hash", Tipo = TipoUsuario.Administrador, Ativo = true };
+        _context.Usuarios.Add(administrador);
+        await _context.SaveChangesAsync();
+        _context.VinculosEscolares.Add(new VinculoEscolar { UsuarioId = administrador.Id, EscolaId = 7, Papel = PapelEscolar.Administrador, Ativo = true });
+        await _context.SaveChangesAsync();
+        var aprovado = await _service.AprovarAcessoAsync(criado.Id, new AprovarAcessoRequest { NovoTipo = TipoUsuario.Professor }, administrador.Id, TipoUsuario.Administrador);
+        Assert.NotNull(aprovado);
+        Assert.Equal(TipoUsuario.Professor.ToString(), aprovado!.Tipo);
+        Assert.True(await _context.Usuarios.Where(u => u.Id == criado.Id).Select(u => u.Ativo).SingleAsync());
+        Assert.True(await _context.VinculosEscolares.Where(v => v.UsuarioId == criado.Id && v.EscolaId == 7).Select(v => v.Ativo).SingleAsync());
     }
 
     [Fact]

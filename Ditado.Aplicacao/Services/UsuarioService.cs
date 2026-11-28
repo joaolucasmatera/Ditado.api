@@ -94,7 +94,15 @@ public class UsuarioService
             escola = await _context.Escolas.SingleOrDefaultAsync(e => e.Id == request.EscolaId.Value && e.Ativa) ?? throw new InvalidOperationException("Escola não encontrada.");
         }
         else throw new InvalidOperationException("Selecione criar uma escola ou escolher uma escola existente.");
-        var professor = new Usuario { Nome = request.Nome.Trim(), Login = login, SenhaHash = _passwordHasher.Hash(request.Senha), Tipo = TipoUsuario.Professor, Ativo = ativo, DataCriacao = DateTime.UtcNow };
+        var professor = new Usuario
+        {
+            Nome = request.Nome.Trim(),
+            Login = login,
+            SenhaHash = _passwordHasher.Hash(request.Senha),
+            Tipo = ativo ? TipoUsuario.Professor : TipoUsuario.AcessoSolicitado,
+            Ativo = ativo,
+            DataCriacao = DateTime.UtcNow
+        };
         _context.Usuarios.Add(professor);
         await _context.SaveChangesAsync();
         _context.VinculosEscolares.Add(new VinculoEscolar { UsuarioId = professor.Id, EscolaId = escola.Id, Papel = request.OpcaoEscola == "CriarNova" ? PapelEscolar.Administrador : PapelEscolar.Professor, Ativo = ativo });
