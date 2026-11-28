@@ -1,7 +1,9 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.DTOs.Marketplace;
 using Ditado.Aplicacao.DTOs.Professores;
@@ -91,6 +93,40 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
                 Assert.Null(linha.NumeroChamada);
                 Assert.Equal("Carla de Teste", linha.Nome);
             });
+    }
+
+    [Fact]
+    public async Task PreviaDocxReconheceCabecalhoNumeroChamadaAbreviado()
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        XElement Linha(params string[] valores) => new(w + "tr", valores.Select(valor =>
+            new XElement(w + "tc", new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", valor))))));
+
+        var tabela = new XElement(w + "tbl",
+            Linha("Nº chamada", "Matrícula", "Nome do aluno"),
+            Linha("07", "00042", "Ana de Teste"),
+            Linha("", "00043", "Bruno de Teste"));
+        var documento = new XDocument(new XElement(w + "document", new XElement(w + "body", tabela)));
+        using var arquivo = new MemoryStream();
+        using (var zip = new ZipArchive(arquivo, ZipArchiveMode.Create, leaveOpen: true))
+        using (var xml = zip.CreateEntry("word/document.xml").Open())
+            documento.Save(xml);
+        arquivo.Position = 0;
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(arquivo), "arquivo", "chamada.docx");
+
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        var linhas = Assert.IsType<List<ImportarAlunoLinhaResponse>>(
+            await resposta.Content.ReadFromJsonAsync<List<ImportarAlunoLinhaResponse>>());
+        Assert.Collection(linhas,
+            linha => Assert.Equal(((int?)7, "Ana de Teste", "00042", true),
+                (linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)),
+            linha => Assert.Equal(((int?)null, "Bruno de Teste", "00043", false),
+                (linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)));
     }
 
     [Theory]

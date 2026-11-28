@@ -15,7 +15,7 @@ internal static class TabelaChamada
     internal const int LimiteLinhas = 1000;
     internal static readonly string[] CabecalhosNome = ["nome", "nome do aluno", "nome completo", "aluno"];
     internal static readonly string[] CabecalhosChamada =
-        ["número da chamada", "numero da chamada", "número chamada", "numero chamada", "chamada", "nº da chamada", "n° da chamada"];
+        ["número da chamada", "numero da chamada", "número chamada", "numero chamada", "chamada", "nº da chamada", "n° da chamada", "nº chamada", "n° chamada"];
 
     internal static string NormalizarCabecalho(string cabecalho) =>
         cabecalho.Replace('_', ' ').Trim().ToLowerInvariant();

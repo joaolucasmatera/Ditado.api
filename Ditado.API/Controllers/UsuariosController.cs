@@ -383,12 +383,12 @@ public class UsuariosController : ControllerBase
 	/// <summary>Pré-visualiza uma lista de chamada em CSV, XLS, XLSX, DOC ou DOCX sem gravar dados.</summary>
 	/// <remarks>
 	/// Exemplo de cabeçalho CSV: numero_chamada,nome,matricula.
-	/// No Word, use uma tabela com os cabeçalhos Chamada, Nome e Matrícula (opcional).
+	/// No Word, use uma tabela com as colunas Chamada (ou Nº chamada), Nome e Matrícula (opcional).
 	/// Cada linha retorna chamada inteira de 1 a 999, nome, matrícula opcional e pendências de revisão.
 	/// </remarks>
 	/// <param name="arquivo">Lista de chamada em multipart/form-data, com cabeçalho e até 1000 linhas.</param>
 	/// <response code="200">Linhas extraídas e pendências de revisão.</response>
-	/// <response code="400">Planilha vazia, extensão inválida ou limite excedido.</response>
+	/// <response code="400">Arquivo vazio, ilegível, sem cabeçalhos reconhecidos, com extensão inválida ou acima do limite.</response>
 	/// <response code="401">Autenticação necessária.</response>
 	/// <response code="403">Apenas professores e administradores podem importar.</response>
 	[HttpPost("importar-alunos/preview")]
