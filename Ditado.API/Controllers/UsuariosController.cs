@@ -470,6 +470,13 @@ public class UsuariosController : ControllerBase
 		return Ok(contextos.Where(c => c.EscolaId == escolaId).ToList());
 	}
 
+	/// <summary>Lista escolas ativas para seleção no cadastro de professor.</summary>
+	[HttpGet("escolas-disponiveis")]
+	[AllowAnonymous]
+	[ProducesResponseType(typeof(IReadOnlyList<EscolaDisponivelResponse>), StatusCodes.Status200OK)]
+	public async Task<ActionResult<IReadOnlyList<EscolaDisponivelResponse>>> ListarEscolasDisponiveis()
+		=> Ok(await _usuarioService.ListarEscolasDisponiveisAsync());
+
 	/// <summary>
 	/// Obt�m um usu�rio por ID
 	/// </summary>

@@ -535,6 +535,13 @@ public class UsuarioService
             .ToListAsync();
     }
 
+    public async Task<IReadOnlyList<EscolaDisponivelResponse>> ListarEscolasDisponiveisAsync()
+        => await _context.Escolas.AsNoTracking()
+            .Where(e => e.Ativa)
+            .OrderBy(e => e.Nome)
+            .Select(e => new EscolaDisponivelResponse { EscolaId = e.Id, Nome = e.Nome })
+            .ToListAsync();
+
     public async Task<bool> PossuiAcessoEscolarAsync(int usuarioId, int escolaId, PapelEscolar? papel = null)
     {
         var consulta = _context.VinculosEscolares
@@ -635,4 +642,10 @@ public sealed class ContextoEscolarResponse
     public string Codigo { get; init; } = string.Empty;
     public string Papel { get; init; } = string.Empty;
     public bool AdministradorGeral { get; init; }
+}
+
+public sealed class EscolaDisponivelResponse
+{
+    public int EscolaId { get; set; }
+    public string Nome { get; set; } = string.Empty;
 }
