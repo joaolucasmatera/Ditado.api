@@ -179,12 +179,12 @@ public class UsuariosControllerTests : TesteIntegracaoBase
         // Solicitar novo acesso
         var alunoId = await SolicitarAcessoTeste("aluno@teste.com", "Aluno Teste");
 
-        // Act - Professor aprovando como Aluno (deve funcionar)
+        // Act - Professor sem vínculo escolar tentando aprovar (deve ser bloqueado)
         var aprovacaoAluno = new AprovarAcessoRequest { NovoTipo = TipoUsuario.Aluno };
         var responseAluno = await PostAsyncRaw($"/api/usuarios/{alunoId}/aprovar-acesso", aprovacaoAluno);
 
         // Assert
-        responseAluno.StatusCode.Should().Be(HttpStatusCode.OK);
+        responseAluno.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         // Act - Tentar aprovar como Administrador (deve falhar)
         var adminId = await SolicitarAcessoTeste("tentativa.admin@teste.com", "Tentativa Admin");
@@ -192,7 +192,7 @@ public class UsuariosControllerTests : TesteIntegracaoBase
         var responseAdmin = await PostAsyncRaw($"/api/usuarios/{adminId}/aprovar-acesso", aprovacaoAdmin);
 
         // Assert
-        responseAdmin.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        responseAdmin.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -307,15 +307,14 @@ public class UsuariosControllerTests : TesteIntegracaoBase
             Senha = "senha123"
         };
 
-        await PostAsyncRaw("/api/usuarios/solicitar-acesso", solicitacao);
+        var resposta = await PostAsyncRaw("/api/usuarios/solicitar-acesso", solicitacao);
+        resposta.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // Restaura token se havia
         if (!string.IsNullOrEmpty(tokenAtual))
             AdicionarTokenAutorizacao(tokenAtual);
 
-        // Busca o usuário criado para retornar o ID
-        var usuarios = await GetAsync<List<UsuarioResponse>>("/api/usuarios/solicitacoes-pendentes");
-        var usuario = usuarios!.First(u => u.Login == email);
-        return usuario.Id
+        using var documento = System.Text.Json.JsonDocument.Parse(await resposta.Content.ReadAsStringAsync());
+        return documento.RootElement.GetProperty("usuario").GetProperty("id").GetInt32();
     }
 }
