@@ -1,5 +1,9 @@
 # Changelog da documentação
 
+## 29/11/2026 — Cobertura dos erros selecionados (PER-96)
+
+- Especificação PG2 e referencial atualizados com visibilidade igual ou mais ampla, cobertura da escola e de todas as turmas alvo, e revalidação na atribuição. [Relatório de ciclo](../relatorio-ciclo-per96-2026-11-29.md)
+
 ## 23/11/2026 — Contrato do Router por segmento
 
 - A repetição híbrida no mesmo ditado confirmou cinco achados via LLM, classificações de Acentuação por código, um controle limpo, nota de 14,29 e releitura idêntica. A suíte final registrou 69 aprovações e um teste ignorado. [Retorno e comparação por lacuna](evidencias/per69-processo-e-validacao-2026-11-23.md#repetição-final-com-correção-híbrida-no-mesmo-ditado)

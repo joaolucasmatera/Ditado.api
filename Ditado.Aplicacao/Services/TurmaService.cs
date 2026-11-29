@@ -354,12 +354,13 @@ public class TurmaService
 			throw new InvalidOperationException("Ditado n�o encontrado.");
 		if (!ditado.Ativo || ditado.ArquivadoEm.HasValue)
 			throw new InvalidOperationException("Ditado arquivado ou inativo não pode receber nova atribuição.");
-		var autorizadoPorPublicacao = await _context.PublicacoesDitados.AnyAsync(p =>
+		var nivelPublicacao = await _context.PublicacoesDitados.Where(p =>
 			p.DitadoId == ditado.Id && p.ChaveVigente != null &&
 			(p.Nivel == NivelVisibilidade.PublicoGeral ||
 			 (p.Nivel == NivelVisibilidade.Instituicao && p.EscolaId == turma.EscolaId) ||
-			 (p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.TurmaId == turmaId))));
-		if (!autorizadoPorPublicacao)
+			 (p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.TurmaId == turmaId))))
+			.Select(p => (NivelVisibilidade?)p.Nivel).FirstOrDefaultAsync();
+		if (!nivelPublicacao.HasValue)
 			throw new InvalidOperationException("Ditado sem publicação vigente compatível com a escola ou turma.");
 
 		// Verifica se j� existe
@@ -379,8 +380,8 @@ public class TurmaService
 		if (!escolaVinculoId.HasValue || escolaVinculoId != turma.EscolaId)
 			throw new InvalidOperationException("O professor responsável não possui vínculo ativo na escola da turma.");
 		var escolaId = turma.EscolaId.Value;
-		await SelecaoErrosCatalogo.ValidarDestinoAsync(_context, escolaId, turmaId,
-			ditado.ErrosCatalogoSelecionados.Select(e => e.ErroCatalogoId).ToArray());
+		await SelecaoErrosCatalogo.ValidarVisibilidadeAsync(_context, nivelPublicacao.Value, escolaId, [turmaId],
+			ditado.ErrosCatalogoSelecionados.Select(e => e.ErroCatalogoId).ToArray(), atribuicao: true);
 
 		var aplicacao = new AplicacaoDitado
 		{

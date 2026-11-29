@@ -337,7 +337,12 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         var erro = Assert.IsType<ErroPublicadoResponse>(await PostAsync<ErroPublicadoResponse>("/api/ErrosCatalogo",
             new { nome = "Escopo por turma", descricao = "Definição restrita", nivel = 3, turmaIds = new[] { destino.Id } }));
         var ditado = Assert.IsType<DitadoResponse>(await PostAsync<DitadoResponse>("/api/Ditados", Pedido([erro.Id])));
-        Assert.Equal(HttpStatusCode.NoContent, (await PostAsyncRaw($"/api/Ditados/{ditado.Id}/visibilidade", new { nivel = 1 })).StatusCode);
+        var urlVisibilidade = $"/api/Ditados/{ditado.Id}/visibilidade";
+        var ampla = await PostAsyncRaw(urlVisibilidade, new { nivel = 1 });
+        Assert.Equal(HttpStatusCode.BadRequest, ampla.StatusCode);
+        Assert.Contains("Ajuste os erros selecionados", await ampla.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsyncRaw(urlVisibilidade,
+            new { nivel = 3, escolaId, turmaIds = new[] { destino.Id } })).StatusCode);
 
         var pedido = new { ditadoId = ditado.Id, dataLimite = DateTime.UtcNow.AddDays(3) };
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsyncRaw($"/api/Turmas/{outraTurma.Id}/ditados", pedido)).StatusCode);
@@ -481,6 +486,11 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         var swagger = await Client.GetFromJsonAsync<JsonElement>("/swagger/v1/swagger.json");
         var schemas = swagger.GetProperty("components").GetProperty("schemas");
         Assert.True(schemas.GetProperty("CriarDitadoRequest").GetProperty("properties").TryGetProperty("erroCatalogoIds", out _));
+        foreach (var schema in new[] { "CriarDitadoRequest", "AtualizarDitadoRequest" })
+            Assert.True(schemas.GetProperty(schema).GetProperty("properties").TryGetProperty("visibilidade", out _));
+        var publicacao = swagger.GetProperty("paths").GetProperty("/api/Ditados/{id}/visibilidade").GetProperty("post");
+        Assert.Contains("todos os erros selecionados", publicacao.GetProperty("description").GetString());
+        Assert.True(publicacao.GetProperty("responses").TryGetProperty("400", out _));
         Assert.True(schemas.GetProperty("DitadoCompletoDto").GetProperty("properties").TryGetProperty("possuiRespostas", out _));
         Assert.True(schemas.GetProperty("DetalheRespostaDto").GetProperty("properties").TryGetProperty("classificacoes", out _));
         var submissao = swagger.GetProperty("paths").GetProperty("/api/Ditados/{id}/submeter").GetProperty("post");

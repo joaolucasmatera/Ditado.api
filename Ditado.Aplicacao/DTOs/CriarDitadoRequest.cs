@@ -11,4 +11,5 @@ public class CriarDitadoRequest
     public List<int> CategoriaIds { get; set; } = new();
     [MinLength(1, ErrorMessage = "Selecione pelo menos um erro do catálogo.")]
     public List<int> ErroCatalogoIds { get; set; } = new();
+    public AlterarVisibilidadeRequest? Visibilidade { get; set; }
 }
