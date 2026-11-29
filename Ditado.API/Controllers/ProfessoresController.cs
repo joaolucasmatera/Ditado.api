@@ -20,6 +20,26 @@ public class ProfessoresController : ControllerBase
     }
 
     /// <summary>
+    /// Retorna o painel geral do professor no período observado dos últimos 90 dias.
+    /// </summary>
+    /// <remarks>
+    /// Os agregados incluem somente turmas autorizadas do professor e preservam a evolução
+    /// observada, sem fabricar tendência, risco ou posição na turma.
+    /// </remarks>
+    /// <response code="200">Painel calculado com sucesso; quando não há dados, os contadores ficam em zero e a média é nula.</response>
+    /// <response code="401">Não autenticado.</response>
+    /// <response code="403">Sem permissão para consultar o painel.</response>
+    [HttpGet("painel")]
+    [ProducesResponseType(typeof(PainelProfessorDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PainelProfessorDto>> ObterPainel()
+    {
+        var professorId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
+        return Ok(await _professorService.ObterPainelAsync(professorId));
+    }
+
+    /// <summary>
     /// Lista todos os ditados atribu�dos pelo professor logado
     /// </summary>
     /// <remarks>

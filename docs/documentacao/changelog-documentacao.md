@@ -620,3 +620,9 @@
 - **Arquivos:** `Ditado.Aplicacao/DTOs/Marketplace/ErroPublicadoResponse.cs`, `Ditado.Aplicacao/DTOs/DitadoResponse.cs`, `Ditado.Aplicacao/Services/MarketplaceService.cs`, `Ditado.Aplicacao/Services/DitadoService.cs`, `Ditado.API/Controllers/ErrosCatalogoController.cs`, `ditado-main/src/views/CatalogoErros.vue`, `ditado-main/src/views/Ditados.vue`.
 - **Validação:** build da API concluído com 0 erros; `npm run build` concluído com sucesso; documentação Swagger do endpoint de listagem atualizada por XML annotations. Testes automatizados de integração não foram executados neste ciclo porque a execução local permanece bloqueada pelo runner de testes já identificado no ciclo anterior.
 - **Pendência:** QA visual/API deve validar publicação, listagem, arquivamento/restauração e os três níveis de privacidade em ambiente de desenvolvimento.
+## 29/11/2026 — PER-98: painel geral do professor
+
+- **Status:** implementação local confirmada; QA e publicação pendentes.
+- **Mudança:** novo painel geral com turmas autorizadas, alunos, ditados, respostas avaliadas, acerto médio, evolução observada e referência comparativa. Estados vazios/base zero são explícitos; posição, risco e tendência não são exibidos.
+- **Fontes:** `Ditado/docs/ESPECIFICACAO_PG2.md` §17, `docs/epicos/estatisticas-professor-decisoes.md`, protótipo `work/prototipos-estatisticas-ditado.html#painel` e código/testes do ciclo PER-98.
+- **Validação:** build API e frontend concluídos; E2E sintético desktop/mobile PASS; VSTest focal bloqueado por timeout de conexão do host local, sem falha de asserção.
