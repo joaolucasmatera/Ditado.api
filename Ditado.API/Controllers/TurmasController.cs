@@ -402,7 +402,7 @@ public class TurmasController : ControllerBase
 	/// </summary>
 	/// <remarks>
 	/// Apenas Professores e Administradores podem atribuir ditados.
-	/// Os erros selecionados precisam estar disponíveis para a escola e a turma de destino.
+	/// Os erros selecionados devem estar vigentes, ter visibilidade igual ou mais ampla e estar disponíveis na escola ou turma de destino.
 	/// 
 	/// **Exemplo de requisi��o:**
 	/// 

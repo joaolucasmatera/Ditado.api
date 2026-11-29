@@ -28,6 +28,28 @@ internal static class SelecaoErrosCatalogo
             throw new InvalidOperationException("A seleção contém erros indisponíveis para a escola ou turma da atribuição.");
     }
 
+    internal static async Task ValidarVisibilidadeAsync(DitadoDbContext context, NivelVisibilidade nivel,
+        int? escolaId, IReadOnlyCollection<int> turmas, IReadOnlyCollection<int> erros, bool atribuicao = false)
+    {
+        if (erros.Count == 0)
+            return;
+        var ids = erros.Distinct().ToArray();
+        var alvos = turmas.Distinct().ToArray();
+        var compativeis = await context.ErrosCatalogo.CountAsync(e =>
+            ids.Contains(e.Id) && e.Ativo && e.ArquivadoEm == null &&
+            e.Publicacoes.Any(p => p.ChaveVigente != null &&
+                (p.Nivel == NivelVisibilidade.PublicoGeral ||
+                 (nivel != NivelVisibilidade.PublicoGeral && escolaId.HasValue && p.EscolaId == escolaId &&
+                    (p.Nivel == NivelVisibilidade.Instituicao ||
+                     (nivel == NivelVisibilidade.Turmas && p.Nivel == NivelVisibilidade.Turmas &&
+                      p.TurmasAlvo.Count(t => alvos.Contains(t.TurmaId) && t.Turma.Ativo &&
+                        t.Turma.EscolaId == escolaId) == alvos.Length))))));
+        if (compativeis != ids.Length)
+            throw new InvalidOperationException(atribuicao
+                ? "A seleção contém erros indisponíveis para a escola ou turma da atribuição. Ajuste os erros do ditado antes de atribuir."
+                : "Ajuste os erros selecionados para a visibilidade escolhida. Cada erro deve ter visibilidade igual ou mais ampla que a do ditado e estar disponível para todos os destinos.");
+    }
+
     // A edição, a atribuição e a submissão serializam a leitura da seleção pela linha do ditado.
     internal static async Task<IDbContextTransaction?> BloquearDitadoAsync(DitadoDbContext context, int ditadoId)
     {

@@ -470,6 +470,13 @@ public class UsuariosController : ControllerBase
 		return Ok(contextos.Where(c => c.EscolaId == escolaId).ToList());
 	}
 
+	/// <summary>Lista escolas ativas para seleção no cadastro de professor.</summary>
+	[HttpGet("escolas-disponiveis")]
+	[AllowAnonymous]
+	[ProducesResponseType(typeof(IReadOnlyList<EscolaDisponivelResponse>), StatusCodes.Status200OK)]
+	public async Task<ActionResult<IReadOnlyList<EscolaDisponivelResponse>>> ListarEscolasDisponiveis()
+		=> Ok(await _usuarioService.ListarEscolasDisponiveisAsync());
+
 	/// <summary>
 	/// Obt�m um usu�rio por ID
 	/// </summary>
@@ -687,10 +694,10 @@ public class UsuariosController : ControllerBase
 	/// **ATEN��O**: Esta opera��o � permanente e n�o pode ser desfeita!
 	/// Considere usar `/bloquear` ao inv�s de excluir para manter o hist�rico.
 	/// </remarks>
-	/// <param name="id">ID do usu�rio</param>
-	/// <response code="204">Usu�rio exclu�do com sucesso</response>
+	/// <param name="id">ID do usuário ou da solicitação de cadastro pendente da escola do administrador.</param>
+	/// <response code="204">Usuário ou solicitação pendente excluída com sucesso.</response>
 	/// <response code="401">N�o autenticado</response>
-	/// <response code="403">Sem permiss�o (apenas Administrador)</response>
+	/// <response code="403">A conta não é de administrador ou o cadastro está fora do seu escopo escolar.</response>
 	/// <response code="404">Usu�rio n�o encontrado</response>
 	[HttpDelete("{id}")]
 	[Authorize(Roles = "Administrador")]
@@ -700,11 +707,36 @@ public class UsuariosController : ControllerBase
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
 	public async Task<ActionResult> DeletarUsuario(int id)
 	{
+		return await ExcluirUsuarioAsync(id, somentePendente: false);
+	}
+
+	/// <summary>Exclui uma solicitação de cadastro pendente.</summary>
+	/// <remarks>Disponível a professores e administradores dentro do seu escopo escolar.</remarks>
+	/// <param name="id">ID da solicitação pendente.</param>
+	/// <response code="204">Solicitação pendente excluída.</response>
+	/// <response code="401">Sessão ausente ou inválida.</response>
+	/// <response code="403">Papel sem permissão ou solicitação fora do escopo escolar.</response>
+	/// <response code="404">Solicitação inexistente ou cadastro já processado.</response>
+	[HttpDelete("solicitacoes-pendentes/{id:int}")]
+	[Authorize(Roles = "Administrador,Professor")]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
+	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+	[ProducesResponseType(StatusCodes.Status403Forbidden)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
+	public async Task<ActionResult> ExcluirSolicitacaoPendente(int id)
+	{
+		return await ExcluirUsuarioAsync(id, somentePendente: true);
+	}
+
+	private async Task<ActionResult> ExcluirUsuarioAsync(int id, bool somentePendente)
+	{
 		try
 		{
 			var atorId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "0");
 			var tipoAtor = Enum.Parse<TipoUsuario>(User.FindFirstValue(ClaimTypes.Role) ?? nameof(TipoUsuario.Aluno));
-			var sucesso = await _usuarioService.DeletarUsuarioAsync(id, atorId, tipoAtor);
+			var sucesso = await _usuarioService.DeletarUsuarioAsync(id, atorId, tipoAtor, somentePendente);
+			if (!sucesso && somentePendente)
+				return NotFound(new { mensagem = "A solicitação não está mais pendente." });
 			if (!sucesso) return NotFound(new { mensagem = "Usu�rio n�o encontrado." });
 			return NoContent();
 		}

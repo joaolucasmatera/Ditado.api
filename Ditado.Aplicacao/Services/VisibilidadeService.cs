@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Ditado.Aplicacao.DTOs;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Infra.Data;
@@ -13,28 +14,21 @@ public sealed class VisibilidadeService(DitadoDbContext context)
     internal Task RestaurarErroCatalogoAsync(int erroId) => RestaurarErroCatalogoAsync(erroId, 0);
     public async Task<PublicacaoDitado> PublicarDitadoAsync(int ditadoId, NivelVisibilidade nivel, int? escolaId, IReadOnlyCollection<int> turmaIds, int atorId)
     {
-        await ValidarAtorAsync(atorId, escolaId, nivel);
+        await using var transacao = await SelecaoErrosCatalogo.BloquearDitadoAsync(context, ditadoId);
         var ditado = await context.Ditados.SingleOrDefaultAsync(d => d.Id == ditadoId);
         if (ditado is null || !ditado.Ativo || ditado.ArquivadoEm.HasValue)
             throw new InvalidOperationException("Ditado inexistente ou arquivado.");
-        var turmas = await context.Turmas.Where(t => turmaIds.Contains(t.Id)).ToListAsync();
-        ValidarEscopo(nivel, escolaId, turmaIds, turmas);
+        var ator = await context.Usuarios.SingleOrDefaultAsync(u => u.Id == atorId && u.Ativo);
+        if (!await DitadoService.PodeAdministrarDitadoAsync(context, ditado, atorId, ator?.Tipo))
+            throw new InvalidOperationException("Você não tem permissão para publicar este ditado.");
+        var erros = await context.DitadosErrosCatalogo.Where(e => e.DitadoId == ditadoId)
+            .Select(e => e.ErroCatalogoId).ToArrayAsync();
+        var publicacao = await PrepararPublicacaoDitadoAsync(
+            new AlterarVisibilidadeRequest { Nivel = nivel, EscolaId = escolaId, TurmaIds = turmaIds.ToList() }, erros, atorId);
 
-        var transacao = context.Database.IsRelational() ? await context.Database.BeginTransactionAsync() : null;
         try
         {
-            var vigente = await context.PublicacoesDitados.SingleOrDefaultAsync(p => p.DitadoId == ditadoId && p.ChaveVigente == 1);
-            var versao = (await context.PublicacoesDitados.Where(p => p.DitadoId == ditadoId).MaxAsync(p => (int?)p.Versao) ?? 0) + 1;
-            if (vigente is not null)
-            {
-                vigente.ChaveVigente = null;
-                vigente.EncerradaEm = DateTime.UtcNow;
-                vigente.EncerradaPorId = atorId;
-            }
-            var publicacao = new PublicacaoDitado { DitadoId = ditadoId, Nivel = nivel, EscolaId = escolaId, Versao = versao, ChaveVigente = 1, CriadaPorId = atorId };
-            foreach (var turma in turmas) publicacao.TurmasAlvo.Add(new PublicacaoDitadoTurma { TurmaId = turma.Id });
-            context.PublicacoesDitados.Add(publicacao);
-            await context.SaveChangesAsync();
+            await RegistrarPublicacaoDitadoAsync(ditadoId, publicacao);
             if (transacao is not null) await transacao.CommitAsync();
             return publicacao;
         }
@@ -43,10 +37,43 @@ public sealed class VisibilidadeService(DitadoDbContext context)
             if (transacao is not null) await transacao.RollbackAsync();
             throw new InvalidOperationException("Conflito de concorrência ao publicar o ditado; tente novamente.", ex);
         }
-        finally
+    }
+
+    internal async Task<PublicacaoDitado> PrepararPublicacaoDitadoAsync(AlterarVisibilidadeRequest request,
+        IReadOnlyCollection<int> erros, int atorId)
+    {
+        var (nivel, escolaId, turmaIds) = (request.Nivel, request.EscolaId, request.TurmaIds);
+        if (!Enum.IsDefined(nivel) || turmaIds is null)
+            throw new InvalidOperationException("Escolha uma visibilidade válida para o ditado.");
+        await ValidarAtorAsync(atorId, escolaId, nivel);
+        var turmas = turmaIds.Count == 0 ? [] :
+            await context.Turmas.Where(t => t.Ativo && turmaIds.Contains(t.Id)).ToListAsync();
+        ValidarEscopo(nivel, escolaId, turmaIds, turmas);
+        if (escolaId.HasValue && !await context.Escolas.AnyAsync(e => e.Id == escolaId && e.Ativa))
+            throw new InvalidOperationException("A escola da publicação deve existir e estar ativa.");
+        await SelecaoErrosCatalogo.ValidarVisibilidadeAsync(context, nivel, escolaId, turmaIds, erros);
+        return new PublicacaoDitado
         {
-            if (transacao is not null) await transacao.DisposeAsync();
+            Nivel = nivel, EscolaId = escolaId, Versao = 1, ChaveVigente = 1, CriadaPorId = atorId,
+            TurmasAlvo = turmas.Select(t => new PublicacaoDitadoTurma { TurmaId = t.Id }).ToList()
+        };
+    }
+
+    internal async Task RegistrarPublicacaoDitadoAsync(int ditadoId, PublicacaoDitado publicacao)
+    {
+        var anteriores = context.PublicacoesDitados.Where(p => p.DitadoId == ditadoId);
+        var vigente = await anteriores.SingleOrDefaultAsync(p => p.ChaveVigente == 1);
+        publicacao.Versao = (await anteriores.MaxAsync(p => (int?)p.Versao) ?? 0) + 1;
+        if (vigente is not null)
+        {
+            vigente.ChaveVigente = null;
+            vigente.EncerradaEm = DateTime.UtcNow;
+            vigente.EncerradaPorId = publicacao.CriadaPorId;
+            await context.SaveChangesAsync();
         }
+        publicacao.DitadoId = ditadoId;
+        context.PublicacoesDitados.Add(publicacao);
+        await context.SaveChangesAsync();
     }
 
     internal async Task<PublicacaoErroCatalogo> PrepararPublicacaoErroAsync(

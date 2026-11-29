@@ -21,8 +21,21 @@ public class DitadosController : ControllerBase
 		_visibilidadeService = visibilidadeService;
 	}
 
+	/// <summary>Altera a visibilidade de um ditado existente.</summary>
+	/// <remarks>Valida todos os erros selecionados no novo nível e destino antes de alterar a publicação vigente.
+	/// Para mudar a seleção e a visibilidade no mesmo salvamento, use PUT /api/Ditados/{id}.</remarks>
+	/// <param name="id">ID do ditado.</param>
+	/// <param name="request">Nível de visibilidade, escola e turmas alvo quando aplicável.</param>
+	/// <response code="204">Publicação atualizada.</response>
+	/// <response code="400">Seleção incompatível, destino inválido ou publicação indisponível no escopo informado.</response>
+	/// <response code="401">Sessão ausente ou inválida.</response>
+	/// <response code="403">Perfil sem permissão.</response>
 	[HttpPost("{id}/visibilidade")]
 	[Authorize(Roles = "Administrador,Professor")]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
+	[ProducesResponseType(StatusCodes.Status400BadRequest)]
+	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	public async Task<ActionResult> AlterarVisibilidade(int id, [FromBody] AlterarVisibilidadeRequest request)
 	{
 		try
@@ -79,11 +92,15 @@ public class DitadosController : ControllerBase
 	/// - O áudio deve ser o ditado completo (não apenas as palavras isoladas)
 	/// - Formatos de áudio recomendado: Opus
 	/// - Envie `erroCatalogoIds` com pelo menos um ID de erro ativo acessível no contexto escolar.
+	/// - Para publicar na criação, envie `visibilidade` com nível, escola e turmas alvo quando aplicável.
+	///   Exemplo de publicação pública: `"visibilidade": { "nivel": 1, "turmaIds": [] }`.
+	/// - Todos os erros precisam ter visibilidade igual ou mais ampla e cobrir a escola ou todas as turmas alvo.
+	/// - Ao omitir `visibilidade`, o ditado é salvo sem publicação.
 	/// </remarks>
 	/// <param name="request">Dados do ditado a ser criado</param>
 	/// <returns>Ditado criado</returns>
 	/// <response code="201">Ditado criado com sucesso</response>
-	/// <response code="400">Dados inválidos, seleção vazia ou erro indisponível para o contexto escolar.</response>
+	/// <response code="400">Dados inválidos, seleção vazia ou erro incompatível com a visibilidade ou destino.</response>
 	/// <response code="401">Não autenticado</response>
 	/// <response code="403">Sem permissão (apenas Admin e Professor)</response>
 	/// <response code="409">A seleção foi registrada em outra operação simultânea. Tente salvar novamente.</response>
@@ -361,10 +378,10 @@ public class DitadosController : ControllerBase
 	///     }
 	/// </remarks>
 	/// <param name="id">ID do ditado</param>
-	/// <param name="request">Dados atualizados</param>
+	/// <param name="request">Dados atualizados. Envie visibilidade e, se precisar mudar a seleção, erroCatalogoIds no mesmo corpo.</param>
 	/// <returns>Ditado atualizado</returns>
 	/// <response code="200">Ditado atualizado com sucesso</response>
-	/// <response code="400">Dados inválidos</response>
+	/// <response code="400">Dados ou seleção incompatíveis com a publicação vigente ou escolhida.</response>
 	/// <response code="401">Não autenticado</response>
 	/// <response code="403">Sem permissão (apenas Admin e Professor)</response>
 	/// <response code="404">Ditado não encontrado</response>

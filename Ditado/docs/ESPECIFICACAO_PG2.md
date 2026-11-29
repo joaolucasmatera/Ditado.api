@@ -37,6 +37,8 @@ O frontend Vue/Vite já possui telas de realização e resultados, painéis de p
 
 **API/aplicação:** endpoints de consulta e CRUD/arquivamento/restauração; autorização por papel e autoria; bloqueio de edição após associação do erro a qualquer ditado; endpoint/contrato para associar erros escolhidos ao ditado. A observação pedagógica e a série opcional são campos do CRUD do erro e seguem suas mesmas permissões.
 
+**PER-96 — Publicação dos ditados.** Cada erro selecionado deve estar vigente e cobrir o destino da publicação. Público geral exige erro público. Instituição aceita também erro institucional da mesma escola. Turmas aceita ainda erro restrito publicado para todas as turmas escolhidas. A criação e a mudança de visibilidade validam a seleção inteira antes de salvar. A atribuição verifica novamente a seleção para a turma de destino. É possível salvar um rascunho sem publicação.
+
 **Domínio/MySQL:** entidade de erro com autor, nome (que identifica o tipo do erro), descrição/código estável, regra de identificação quando aplicável, observação pedagógica em texto livre, série/ano opcional, status ativo/arquivado e datas; associação N:N entre ditado e erros; configurações EF e migration. Não há categoria separada do nome do erro nem entidade separada para observação.
 
 ### 3.2 Correção por código e regras do catálogo

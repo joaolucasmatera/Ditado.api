@@ -94,7 +94,15 @@ public class UsuarioService
             escola = await _context.Escolas.SingleOrDefaultAsync(e => e.Id == request.EscolaId.Value && e.Ativa) ?? throw new InvalidOperationException("Escola não encontrada.");
         }
         else throw new InvalidOperationException("Selecione criar uma escola ou escolher uma escola existente.");
-        var professor = new Usuario { Nome = request.Nome.Trim(), Login = login, SenhaHash = _passwordHasher.Hash(request.Senha), Tipo = TipoUsuario.Professor, Ativo = ativo, DataCriacao = DateTime.UtcNow };
+        var professor = new Usuario
+        {
+            Nome = request.Nome.Trim(),
+            Login = login,
+            SenhaHash = _passwordHasher.Hash(request.Senha),
+            Tipo = ativo ? TipoUsuario.Professor : TipoUsuario.AcessoSolicitado,
+            Ativo = ativo,
+            DataCriacao = DateTime.UtcNow
+        };
         _context.Usuarios.Add(professor);
         await _context.SaveChangesAsync();
         _context.VinculosEscolares.Add(new VinculoEscolar { UsuarioId = professor.Id, EscolaId = escola.Id, Papel = request.OpcaoEscola == "CriarNova" ? PapelEscolar.Administrador : PapelEscolar.Professor, Ativo = ativo });
@@ -527,6 +535,13 @@ public class UsuarioService
             .ToListAsync();
     }
 
+    public async Task<IReadOnlyList<EscolaDisponivelResponse>> ListarEscolasDisponiveisAsync()
+        => await _context.Escolas.AsNoTracking()
+            .Where(e => e.Ativa)
+            .OrderBy(e => e.Nome)
+            .Select(e => new EscolaDisponivelResponse { EscolaId = e.Id, Nome = e.Nome })
+            .ToListAsync();
+
     public async Task<bool> PossuiAcessoEscolarAsync(int usuarioId, int escolaId, PapelEscolar? papel = null)
     {
         var consulta = _context.VinculosEscolares
@@ -554,14 +569,28 @@ public class UsuarioService
         await _context.SaveChangesAsync();
     }
 
-    public async Task<bool> DeletarUsuarioAsync(int id, int atorId, TipoUsuario tipoAtor)
+    public async Task<bool> DeletarUsuarioAsync(int id, int atorId, TipoUsuario tipoAtor, bool somentePendente = false)
     {
         var usuario = await _context.Usuarios.FindAsync(id);
         if (usuario == null)
             return false;
 
-        if (!await PodeOperarUsuarioAsync(usuario, atorId, tipoAtor))
+        var cadastroPendente = usuario.Tipo == TipoUsuario.AcessoSolicitado && !usuario.Ativo;
+        if (somentePendente && !cadastroPendente)
+            return false;
+
+        if (!await PodeOperarUsuarioAsync(usuario, atorId, tipoAtor, incluirVinculosInativos: cadastroPendente))
             throw new InvalidOperationException("Usuário fora do escopo escolar do operador.");
+
+        if (cadastroPendente)
+        {
+            var vinculos = await _context.VinculosEscolares.Where(v => v.UsuarioId == id).ToListAsync();
+            var escolasDoAtor = await ObterEscolasDoAtorAsync(atorId, tipoAtor);
+            if (vinculos.Any(v => v.Ativo || !escolasDoAtor.Contains(v.EscolaId)))
+                throw new InvalidOperationException("A solicitação tem um vínculo ativo ou fora do seu escopo escolar.");
+
+            _context.VinculosEscolares.RemoveRange(vinculos);
+        }
 
         _context.Usuarios.Remove(usuario);
         await _context.SaveChangesAsync();
@@ -627,4 +656,10 @@ public sealed class ContextoEscolarResponse
     public string Codigo { get; init; } = string.Empty;
     public string Papel { get; init; } = string.Empty;
     public bool AdministradorGeral { get; init; }
+}
+
+public sealed class EscolaDisponivelResponse
+{
+    public int EscolaId { get; set; }
+    public string Nome { get; set; } = string.Empty;
 }

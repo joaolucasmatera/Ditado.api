@@ -1,5 +1,9 @@
 # Changelog da documentação
 
+## 29/11/2026 — Cobertura dos erros selecionados (PER-96)
+
+- Especificação PG2 e referencial atualizados com visibilidade igual ou mais ampla, cobertura da escola e de todas as turmas alvo, e revalidação na atribuição. [Relatório de ciclo](../relatorio-ciclo-per96-2026-11-29.md)
+
 ## 26/11/2026 — Limite de saída da API no Router
 
 - Registrado que `Llm__MaxOutputTokens=0` omite o limite de geração imposto pela API ao Free-LLM Router. O Router e o modelo mantêm seus limites. A leitura limitada e o tratamento de truncamento foram validados por testes focados. [Configuração e validação](../epicos/per69-piloto-free-llm-router.md#limite-de-saída-no-router)

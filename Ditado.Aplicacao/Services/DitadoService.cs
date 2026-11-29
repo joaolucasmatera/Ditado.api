@@ -16,12 +16,15 @@ public class DitadoService
 	private readonly DitadoDbContext _context;
 	private readonly CategoriaService _categoriaService;
 	private readonly LlmOptions _llmOptions;
+	private readonly VisibilidadeService _visibilidade;
 
-	public DitadoService(DitadoDbContext context, CategoriaService categoriaService, IOptions<LlmOptions>? llmOptions = null)
+	public DitadoService(DitadoDbContext context, CategoriaService categoriaService, IOptions<LlmOptions>? llmOptions = null,
+		VisibilidadeService? visibilidade = null)
 	{
 		_context = context;
 		_categoriaService = categoriaService;
 		_llmOptions = llmOptions?.Value ?? new LlmOptions();
+		_visibilidade = visibilidade ?? new VisibilidadeService(context);
 	}
 
 	public async Task<DitadoResponse> CriarDitadoAsync(CriarDitadoRequest request, int autorId)
@@ -29,8 +32,10 @@ public class DitadoService
 		var segmentos = ParsearTextoComLacunas(request.TextoComMarcacoes);
 		var audioDados = ExtrairAudioDeBase64(request.AudioBase64);
 		if (request.ErroCatalogoIds is not { Count: > 0 })
-			throw new InvalidOperationException("Selecione pelo menos um erro do catÃ¡logo.");
-		var (escolaId, professorId) = await ResolverContextoSelecaoAsync(autorId, null);
+			throw new InvalidOperationException("Selecione pelo menos um erro do catálogo.");
+		var (escolaId, professorId) = await ResolverContextoSelecaoAsync(autorId, request.Visibilidade?.EscolaId);
+		var publicacao = request.Visibilidade is null ? null :
+			await _visibilidade.PrepararPublicacaoDitadoAsync(request.Visibilidade, request.ErroCatalogoIds, autorId);
 		var errosSelecionados = await ObterNovosErrosAsync(request.ErroCatalogoIds, escolaId, professorId);
 		var agora = DateTime.UtcNow;
 
@@ -58,6 +63,8 @@ public class DitadoService
 			erro.UtilizadoEm ??= agora;
 			ditado.ErrosCatalogoSelecionados.Add(new DitadoErroCatalogo { ErroCatalogo = erro });
 		}
+		if (publicacao is not null)
+			ditado.Publicacoes.Add(publicacao);
 		_context.Ditados.Add(ditado);
 		await _context.SaveChangesAsync();
 		return await ObterDitadoComCategoriasAsync(ditado.Id);
@@ -116,7 +123,7 @@ public class DitadoService
 		if (ditado == null)
 			return null;
 
-		var podeVerSelecao = !usuarioId.HasValue || await PodeAdministrarDitadoAsync(ditado, usuarioId.Value, tipoUsuario);
+		var podeVerSelecao = !usuarioId.HasValue || await PodeAdministrarDitadoAsync(_context, ditado, usuarioId.Value, tipoUsuario);
 		return new DitadoCompletoDto
 		{
 			Id = ditado.Id,
@@ -176,7 +183,7 @@ public class DitadoService
 				? !await _context.TurmaDitados.AnyAsync(t => t.DitadoId == ditadoId && t.Turma.Ativo &&
 					t.Turma.Alunos.Any(a => a.Id == alunoId) && (t.Turma.EscolaId == null ||
 						_context.VinculosEscolares.Any(v => v.UsuarioId == alunoId && v.EscolaId == t.Turma.EscolaId && v.Ativo && v.Escola.Ativa)))
-				: !await PodeAdministrarDitadoAsync(ditado, alunoId, ator.Tipo)))
+				: !await PodeAdministrarDitadoAsync(_context, ditado, alunoId, ator.Tipo)))
 				return null;
 		}
 
@@ -364,8 +371,8 @@ public class DitadoService
 
 		if (ditado == null)
 			return null;
-		if (usuarioId.HasValue && !await PodeAdministrarDitadoAsync(ditado, usuarioId.Value, tipoUsuario))
-			throw new InvalidOperationException("UsuÃ¡rio sem escopo para este ditado.");
+		if (usuarioId.HasValue && !await PodeAdministrarDitadoAsync(_context, ditado, usuarioId.Value, tipoUsuario))
+			throw new InvalidOperationException("Usuário sem escopo para este ditado.");
 
 		// Validar categorias
 		await _categoriaService.ValidarCategoriasAsync(categoriaIds);
@@ -391,7 +398,7 @@ public class DitadoService
 
 	public async Task<DitadoResponse?> AtualizarDitadoAsync(int id, AtualizarDitadoRequest request, int? usuarioId = null, TipoUsuario? tipoUsuario = null)
 	{
-		await using var transacao = request.ErroCatalogoIds != null
+		await using var transacao = request.ErroCatalogoIds != null || request.Visibilidade != null
 			? await SelecaoErrosCatalogo.BloquearDitadoAsync(_context, id)
 			: null;
 		var ditado = await _context.Ditados
@@ -401,13 +408,30 @@ public class DitadoService
 
 		if (ditado == null)
 			return null;
-		if (usuarioId.HasValue && !await PodeAdministrarDitadoAsync(ditado, usuarioId.Value, tipoUsuario))
-			throw new InvalidOperationException("UsuÃ¡rio sem escopo para este ditado.");
+		if (usuarioId.HasValue && !await PodeAdministrarDitadoAsync(_context, ditado, usuarioId.Value, tipoUsuario))
+			throw new InvalidOperationException("Usuário sem escopo para este ditado.");
+
+		var atorId = usuarioId ?? ditado.AutorId ?? 0;
+		var anteriores = ditado.ErrosCatalogoSelecionados.Select(e => e.ErroCatalogoId).ToHashSet();
+		var selecaoAlterada = request.ErroCatalogoIds != null && !anteriores.SetEquals(request.ErroCatalogoIds);
+		var publicacao = request.Visibilidade is null ? null :
+			await _visibilidade.PrepararPublicacaoDitadoAsync(request.Visibilidade,
+				request.ErroCatalogoIds?.ToArray() ?? anteriores.ToArray(), atorId);
+		if (publicacao != null && (!ditado.Ativo || ditado.ArquivadoEm.HasValue || request.Ativo == false))
+			throw new InvalidOperationException("Ditado inativo ou arquivado não pode ser publicado.");
+		if (selecaoAlterada && publicacao == null)
+		{
+			var vigente = await _context.PublicacoesDitados.Include(p => p.TurmasAlvo)
+				.SingleOrDefaultAsync(p => p.DitadoId == id && p.ChaveVigente != null);
+			if (vigente is not null)
+				await SelecaoErrosCatalogo.ValidarVisibilidadeAsync(_context, vigente.Nivel, vigente.EscolaId,
+					vigente.TurmasAlvo.Select(t => t.TurmaId).ToArray(), request.ErroCatalogoIds!);
+		}
 
 		if (request.CategoriaIds is { Count: > 0 })
 			await _categoriaService.ValidarCategoriasAsync(request.CategoriaIds);
 		if (request.ErroCatalogoIds != null)
-			await AtualizarSelecaoAsync(ditado, request.ErroCatalogoIds, usuarioId ?? ditado.AutorId ?? 0);
+			await AtualizarSelecaoAsync(ditado, request.ErroCatalogoIds, atorId);
 
 		if (!string.IsNullOrWhiteSpace(request.Titulo))
 			ditado.Titulo = request.Titulo;
@@ -438,7 +462,10 @@ public class DitadoService
 			}
 		}
 
-		await _context.SaveChangesAsync();
+		if (publicacao is not null)
+			await _visibilidade.RegistrarPublicacaoDitadoAsync(id, publicacao);
+		else
+			await _context.SaveChangesAsync();
 		if (transacao != null)
 			await transacao.CommitAsync();
 
@@ -522,23 +549,24 @@ public class DitadoService
 		.Select(e => e.ErroCatalogo).OrderBy(e => e.Id)
 		.Select(e => new ErroSelecionadoDto(e.Id, e.Codigo, e.Nome, e.Ativo, e.RegraClassificacao.HasValue)).ToList();
 
-	private async Task<bool> PodeAdministrarDitadoAsync(Dominio.Entidades.Ditado ditado, int usuarioId, TipoUsuario? tipoUsuario)
+	internal static async Task<bool> PodeAdministrarDitadoAsync(DitadoDbContext context,
+		Dominio.Entidades.Ditado ditado, int usuarioId, TipoUsuario? tipoUsuario)
 	{
 		if (ditado.EscolaSelecaoErrosId.HasValue)
 		{
 			if (tipoUsuario == TipoUsuario.Administrador &&
-				await _context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral))
+				await context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral))
 				return true;
 			return (ditado.AutorId == usuarioId || tipoUsuario == TipoUsuario.Administrador) &&
-				await _context.VinculosEscolares.AnyAsync(v => v.UsuarioId == usuarioId &&
+				await context.VinculosEscolares.AnyAsync(v => v.UsuarioId == usuarioId &&
 					v.EscolaId == ditado.EscolaSelecaoErrosId && v.Ativo && v.Escola.Ativa && v.Usuario.Ativo);
 		}
 		if (ditado.AutorId == usuarioId) return true;
 		if (tipoUsuario != TipoUsuario.Administrador) return false;
-		if (await _context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral)) return true;
-		return await _context.VinculosEscolares.AnyAsync(v => v.UsuarioId == usuarioId && v.Ativo && v.Escola.Ativa &&
-			((_context.PublicacoesDitados.Any(p => p.DitadoId == ditado.Id && p.EscolaId == v.EscolaId)) ||
-			 (ditado.AutorId.HasValue && _context.VinculosEscolares.Any(autorVinculo => autorVinculo.UsuarioId == ditado.AutorId.Value && autorVinculo.EscolaId == v.EscolaId && autorVinculo.Ativo && autorVinculo.Escola.Ativa))));
+		if (await context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral)) return true;
+		return await context.VinculosEscolares.AnyAsync(v => v.UsuarioId == usuarioId && v.Ativo && v.Escola.Ativa &&
+			((context.PublicacoesDitados.Any(p => p.DitadoId == ditado.Id && p.EscolaId == v.EscolaId)) ||
+			 (ditado.AutorId.HasValue && context.VinculosEscolares.Any(autorVinculo => autorVinculo.UsuarioId == ditado.AutorId.Value && autorVinculo.EscolaId == v.EscolaId && autorVinculo.Ativo && autorVinculo.Escola.Ativa))));
 	}
 
 	public async Task<bool> DeletarDitadoAsync(int ditadoId, int usuarioLogadoId, TipoUsuario tipoUsuarioLogado)
@@ -548,7 +576,7 @@ public class DitadoService
 		if (ditado == null)
 			return false;
 
-		if (!await PodeAdministrarDitadoAsync(ditado, usuarioLogadoId, tipoUsuarioLogado))
+		if (!await PodeAdministrarDitadoAsync(_context, ditado, usuarioLogadoId, tipoUsuarioLogado))
 			throw new InvalidOperationException("Apenas o autor do ditado ou um administrador podem excluí-lo.");
 
 		_context.Ditados.Remove(ditado);
