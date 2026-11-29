@@ -575,8 +575,19 @@ public class UsuarioService
         if (usuario == null)
             return false;
 
-        if (!await PodeOperarUsuarioAsync(usuario, atorId, tipoAtor))
+        var cadastroPendente = usuario.Tipo == TipoUsuario.AcessoSolicitado && !usuario.Ativo;
+        if (!await PodeOperarUsuarioAsync(usuario, atorId, tipoAtor, incluirVinculosInativos: cadastroPendente))
             throw new InvalidOperationException("Usuário fora do escopo escolar do operador.");
+
+        if (cadastroPendente)
+        {
+            var vinculos = await _context.VinculosEscolares.Where(v => v.UsuarioId == id).ToListAsync();
+            var escolasDoAtor = await ObterEscolasDoAtorAsync(atorId, tipoAtor);
+            if (vinculos.Any(v => v.Ativo || !escolasDoAtor.Contains(v.EscolaId)))
+                throw new InvalidOperationException("A solicitação tem um vínculo ativo ou fora do seu escopo escolar.");
+
+            _context.VinculosEscolares.RemoveRange(vinculos);
+        }
 
         _context.Usuarios.Remove(usuario);
         await _context.SaveChangesAsync();

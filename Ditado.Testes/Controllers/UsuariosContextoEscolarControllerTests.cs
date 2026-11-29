@@ -81,6 +81,41 @@ public sealed class UsuariosContextoEscolarControllerTests : IDisposable
         Assert.Equal("Negado", await _context.AuditoriaEventos.Select(a => a.Resultado).SingleAsync());
     }
 
+    [Theory]
+    [InlineData(true, TipoUsuario.AcessoSolicitado, true)]
+    [InlineData(false, TipoUsuario.AcessoSolicitado, false)]
+    [InlineData(true, TipoUsuario.Professor, false)]
+    public async Task ExcluirCadastro_ComVinculoInativo_RespeitaTipoEScola(
+        bool mesmaEscola, TipoUsuario tipoAlvo, bool podeExcluir)
+    {
+        await AdicionarVinculoAsync(7, true);
+        if (!mesmaEscola)
+            _context.Escolas.Add(new Escola { Id = 8, Nome = "Outra escola", Codigo = "ESC-8", Ativa = true });
+
+        var alvo = new Usuario
+        {
+            Nome = "Cadastro", Login = "cadastro@teste", Tipo = tipoAlvo, Ativo = false, SenhaHash = "hash"
+        };
+        _context.Usuarios.Add(alvo);
+        await _context.SaveChangesAsync();
+        _context.VinculosEscolares.Add(new VinculoEscolar
+        {
+            EscolaId = mesmaEscola ? 7 : 8, UsuarioId = alvo.Id, Papel = PapelEscolar.Professor, Ativo = false
+        });
+        await _context.SaveChangesAsync();
+
+        var controller = CriarController();
+        ((ClaimsIdentity)controller.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, nameof(TipoUsuario.Administrador)));
+        var resposta = await controller.DeletarUsuario(alvo.Id);
+
+        if (podeExcluir)
+            Assert.IsType<NoContentResult>(resposta);
+        else
+            Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsType<ObjectResult>(resposta).StatusCode);
+        Assert.Equal(!podeExcluir, await _context.Usuarios.AnyAsync(u => u.Id == alvo.Id));
+        Assert.Equal(!podeExcluir, await _context.VinculosEscolares.AnyAsync(v => v.UsuarioId == alvo.Id));
+    }
+
     private UsuariosController CriarController()
     {
         var controller = new UsuariosController(_service)

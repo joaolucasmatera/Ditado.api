@@ -694,10 +694,10 @@ public class UsuariosController : ControllerBase
 	/// **ATEN��O**: Esta opera��o � permanente e n�o pode ser desfeita!
 	/// Considere usar `/bloquear` ao inv�s de excluir para manter o hist�rico.
 	/// </remarks>
-	/// <param name="id">ID do usu�rio</param>
-	/// <response code="204">Usu�rio exclu�do com sucesso</response>
+	/// <param name="id">ID do usuário ou da solicitação de cadastro pendente da escola do administrador.</param>
+	/// <response code="204">Usuário ou solicitação pendente excluída com sucesso.</response>
 	/// <response code="401">N�o autenticado</response>
-	/// <response code="403">Sem permiss�o (apenas Administrador)</response>
+	/// <response code="403">A conta não é de administrador ou o cadastro está fora do seu escopo escolar.</response>
 	/// <response code="404">Usu�rio n�o encontrado</response>
 	[HttpDelete("{id}")]
 	[Authorize(Roles = "Administrador")]

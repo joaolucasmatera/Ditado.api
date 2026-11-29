@@ -1,6 +1,7 @@
 using System.Net;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Ditado.Aplicacao.DTOs.Usuarios;
 using Ditado.Dominio.Enums;
 using Ditado.Testes.Infra;
@@ -282,6 +283,16 @@ public class UsuariosControllerTests : TesteIntegracaoBase
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Swagger_ExcluirUsuario_DeveDocumentarSolicitacaoPendenteEEscopo()
+    {
+        using var swagger = JsonDocument.Parse(await Client.GetStringAsync("/swagger/v1/swagger.json"));
+        var exclusao = swagger.RootElement.GetProperty("paths").GetProperty("/api/Usuarios/{id}").GetProperty("delete");
+        var respostas = exclusao.GetProperty("responses");
+        respostas.GetProperty("204").GetProperty("description").GetString().Should().Contain("solicitação pendente");
+        respostas.GetProperty("403").GetProperty("description").GetString().Should().Contain("escopo escolar");
     }
 
     private static string NormalizarMensagem(string texto)
