@@ -293,6 +293,35 @@ public class UsuariosControllerTests : TesteIntegracaoBase
         var respostas = exclusao.GetProperty("responses");
         respostas.GetProperty("204").GetProperty("description").GetString().Should().Contain("solicitação pendente");
         respostas.GetProperty("403").GetProperty("description").GetString().Should().Contain("escopo escolar");
+        var pendentes = swagger.RootElement.GetProperty("paths").GetProperty("/api/Usuarios/solicitacoes-pendentes/{id}")
+            .GetProperty("delete").GetProperty("responses");
+        pendentes.GetProperty("204").GetProperty("description").GetString().Should().Contain("pendente excluída");
+        pendentes.GetProperty("403").GetProperty("description").GetString().Should().Contain("escopo escolar");
+    }
+
+    [Fact]
+    public async Task ExcluirSolicitacaoPendente_ProfessorPodeExcluirSomentePendenteDaSuaEscola()
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        var escolaId = await GarantirEscolaEVinculoAsync(professor.Id);
+        var aluno = await CriarUsuarioSinteticoAsync(TipoUsuario.Aluno);
+        var cadastro = Assert.IsType<UsuarioResponse>(await PostAsync<UsuarioResponse>("/api/Usuarios/cadastro-professor",
+            new CadastroProfessorRequest
+            {
+                Nome = "Cadastro pendente", Login = "professor-exclusao@teste.invalid", Senha = "senhaSegura123",
+                OpcaoEscola = "SelecionarExistente", EscolaId = escolaId
+            }));
+        var rota = $"/api/Usuarios/solicitacoes-pendentes/{cadastro.Id}";
+
+        AdicionarTokenAutorizacao(aluno.Token);
+        (await DeleteAsync(rota)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        AdicionarTokenAutorizacao(professor.Token);
+        (await DeleteAsync($"/api/Usuarios/{cadastro.Id}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await DeleteAsync($"/api/Usuarios/solicitacoes-pendentes/{professor.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await DeleteAsync(rota)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var pendentes = await GetAsync<List<UsuarioResponse>>("/api/Usuarios/solicitacoes-pendentes");
+        pendentes.Should().NotContain(u => u.Id == cadastro.Id);
     }
 
     private static string NormalizarMensagem(string texto)

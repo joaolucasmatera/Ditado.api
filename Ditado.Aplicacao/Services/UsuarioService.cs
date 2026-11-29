@@ -569,13 +569,16 @@ public class UsuarioService
         await _context.SaveChangesAsync();
     }
 
-    public async Task<bool> DeletarUsuarioAsync(int id, int atorId, TipoUsuario tipoAtor)
+    public async Task<bool> DeletarUsuarioAsync(int id, int atorId, TipoUsuario tipoAtor, bool somentePendente = false)
     {
         var usuario = await _context.Usuarios.FindAsync(id);
         if (usuario == null)
             return false;
 
         var cadastroPendente = usuario.Tipo == TipoUsuario.AcessoSolicitado && !usuario.Ativo;
+        if (somentePendente && !cadastroPendente)
+            return false;
+
         if (!await PodeOperarUsuarioAsync(usuario, atorId, tipoAtor, incluirVinculosInativos: cadastroPendente))
             throw new InvalidOperationException("Usuário fora do escopo escolar do operador.");
 

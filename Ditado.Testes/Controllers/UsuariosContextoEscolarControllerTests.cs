@@ -116,6 +116,30 @@ public sealed class UsuariosContextoEscolarControllerTests : IDisposable
         Assert.Equal(!podeExcluir, await _context.VinculosEscolares.AnyAsync(v => v.UsuarioId == alvo.Id));
     }
 
+    [Fact]
+    public async Task ExcluirSolicitacaoPendente_ProfessorNaoPodeExcluirCadastroDeOutraEscola()
+    {
+        await AdicionarVinculoAsync(7, true);
+        _context.Escolas.Add(new Escola { Id = 8, Nome = "Outra escola", Codigo = "ESC-8", Ativa = true });
+        var cadastro = new Usuario
+        {
+            Nome = "Cadastro", Login = "outro@teste", Tipo = TipoUsuario.AcessoSolicitado, Ativo = false, SenhaHash = "hash"
+        };
+        _context.Usuarios.Add(cadastro);
+        await _context.SaveChangesAsync();
+        _context.VinculosEscolares.Add(new VinculoEscolar
+        {
+            EscolaId = 8, UsuarioId = cadastro.Id, Papel = PapelEscolar.Professor, Ativo = false
+        });
+        await _context.SaveChangesAsync();
+
+        var controller = CriarController();
+        ((ClaimsIdentity)controller.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, nameof(TipoUsuario.Professor)));
+        var resposta = Assert.IsType<ObjectResult>(await controller.ExcluirSolicitacaoPendente(cadastro.Id));
+        Assert.Equal(StatusCodes.Status403Forbidden, resposta.StatusCode);
+        Assert.True(await _context.Usuarios.AnyAsync(u => u.Id == cadastro.Id));
+    }
+
     private UsuariosController CriarController()
     {
         var controller = new UsuariosController(_service)
