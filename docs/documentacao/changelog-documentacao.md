@@ -4,6 +4,16 @@
 
 - Especificação PG2 e referencial atualizados com visibilidade igual ou mais ampla, cobertura da escola e de todas as turmas alvo, e revalidação na atribuição. [Relatório de ciclo](../relatorio-ciclo-per96-2026-11-29.md)
 
+## 27/11/2026 — Cadastro de alunos e listas do Word
+
+- Atualizado o [referencial do projeto](../REFERENCIAL_PROJETO.md) com a página mais compacta, a ordem da revisão e a importação de listas em tabelas do Word na PER-43.
+- O endpoint de prévia documenta CSV, XLS, XLSX, DOC e DOCX no Swagger. Os 22 testes focados validaram, entre outros casos, tabelas do Word 97–2003 e DOCX com dados sintéticos, matrículas com zeros iniciais e arquivos ilegíveis.
+
+## 27/11/2026 — Dicas no resultado do aluno e criação de turma no cadastro
+
+- Atualizada a especificação de resultados para refletir a decisão de mostrar escrita, resposta certa e dicas ao aluno e manter a classificação detalhada na visão do professor.
+- Documentado o atalho da PER-68 que cria e seleciona uma turma durante o cadastro manual. [Relatório do ciclo](../relatorio-ciclo-resultado-aluno-e-cadastro-turma-2026-11-27.md)
+
 ## 26/11/2026 — Limite de saída da API no Router
 
 - Registrado que `Llm__MaxOutputTokens=0` omite o limite de geração imposto pela API ao Free-LLM Router. O Router e o modelo mantêm seus limites. A leitura limitada e o tratamento de truncamento foram validados por testes focados. [Configuração e validação](../epicos/per69-piloto-free-llm-router.md#limite-de-saída-no-router)

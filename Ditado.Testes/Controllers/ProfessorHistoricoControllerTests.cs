@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Ditado.Aplicacao.DTOs;
+using Ditado.Aplicacao.DTOs.Alunos;
 using Ditado.Aplicacao.DTOs.Marketplace;
 using Ditado.Aplicacao.DTOs.Professores;
 using Ditado.Dominio.Entidades;
@@ -32,7 +33,8 @@ public sealed class ProfessorHistoricoControllerTests : TesteIntegracaoBase
 
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DitadoDbContext>();
-        db.VinculosEscolares.Add(new() { Escola = new() { Codigo = "OUTRA-HISTORICO", Nome = "Outra escola" },
+        var escolaExterna = new Escola { Codigo = "OUTRA-HISTORICO", Nome = "Outra escola" };
+        db.VinculosEscolares.Add(new() { Escola = escolaExterna,
             UsuarioId = professorExterno.Id, Papel = PapelEscolar.Professor });
         var cadastroAluno = await db.Usuarios.FindAsync(aluno.Id);
         var turma = new Turma { EscolaId = escolaId, ProfessorResponsavelId = professor.Id, Nome = "Turma do histórico" };
@@ -132,9 +134,22 @@ public sealed class ProfessorHistoricoControllerTests : TesteIntegracaoBase
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsyncRaw(url)).StatusCode);
         AdicionarTokenAutorizacao(aluno.Token);
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsyncRaw(url)).StatusCode);
-        var resultadoAluno = Assert.IsType<ResultadoDitadoResponse>(await GetAsync<ResultadoDitadoResponse>(
+        var resultadoAluno = Assert.IsType<ResultadoAlunoResponse>(await GetAsync<ResultadoAlunoResponse>(
             $"/api/Alunos/tentativas/{recente.Id}/resultado"));
-        Assert.Equal(categoriaGravada, Assert.Single(resultadoAluno.Detalhes[2].Classificacoes).CategoriaPedagogica);
+        Assert.Equal(ditado.Id, resultadoAluno.DitadoId);
+        Assert.Empty(resultadoAluno.Detalhes[2].Dicas);
+        var tentativaExterna = NovaResposta(dataBase.AddDays(4), 80, null);
+        tentativaExterna.EscolaId = escolaExterna.Id;
+        db.Add(tentativaExterna);
+        await db.SaveChangesAsync();
+
+        var listaAluno = Assert.IsType<List<TentativaDitadoResponse>>(
+            await GetAsync<List<TentativaDitadoResponse>>($"/api/Alunos/ditados/{ditado.Id}/minhas-tentativas"));
+        Assert.Equal(new[] { 0m, 50m, 100m }, listaAluno.Select(t => t.Nota));
+        Assert.Equal(antiga.Id, listaAluno[0].TentativaId);
+        Assert.All(listaAluno, t => Assert.Equal(DateTimeKind.Utc, t.DataRealizacao.Kind));
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await GetAsyncRaw($"/api/Alunos/tentativas/{tentativaExterna.Id}/resultado")).StatusCode);
         RemoverTokenAutorizacao();
         Assert.Equal(HttpStatusCode.Unauthorized, (await GetAsyncRaw(url)).StatusCode);
         using var swagger = JsonDocument.Parse(await Client.GetStringAsync("/swagger/v1/swagger.json"));
@@ -144,6 +159,7 @@ public sealed class ProfessorHistoricoControllerTests : TesteIntegracaoBase
         Assert.Contains("categoriaPedagogica", operacao.GetProperty("description").GetString());
         Assert.True(operacao.GetProperty("responses").TryGetProperty("404", out _));
         var schemas = swagger.RootElement.GetProperty("components").GetProperty("schemas");
+        Assert.True(schemas.GetProperty("ResultadoAlunoResponse").GetProperty("properties").TryGetProperty("ditadoId", out _));
         Assert.True(schemas.GetProperty("ClassificacaoCatalogoDto").GetProperty("properties")
             .TryGetProperty("modeloLlm", out _));
         Assert.True(schemas.GetProperty("AlunoResultadoDto").GetProperty("properties")

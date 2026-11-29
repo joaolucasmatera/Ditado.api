@@ -4,6 +4,7 @@ using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Infra.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Ditado.Aplicacao.Services;
 
@@ -184,6 +185,7 @@ public class TurmaService
 
 	public async Task<TurmaResponse?> AtualizarTurmaAsync(int id, AtualizarTurmaRequest request, int? atorId = null, TipoUsuario? tipoAtor = null)
 	{
+		await using var transacao = await BloquearTurmaAsync(id);
 		var query = _context.Turmas
 			.Include(t => t.Alunos)
 			.AsQueryable();
@@ -232,6 +234,7 @@ public class TurmaService
 			if (turma.EscolaId.HasValue && await _context.VinculosEscolares.AnyAsync(v => request.AlunosIds.Contains(v.UsuarioId) && v.Ativo && v.Escola.Ativa && v.EscolaId != turma.EscolaId.Value))
 				throw new InvalidOperationException("Um ou mais alunos pertencem a outra escola.");
 
+			await SincronizarParticipacoesAsync(turma, request.AlunosIds);
 			turma.Alunos.Clear();
 			foreach (var aluno in novosAlunos)
 			{
@@ -243,6 +246,8 @@ public class TurmaService
 			turma.Ativo = request.Ativo.Value;
 
 		await _context.SaveChangesAsync();
+		if (transacao != null)
+			await transacao.CommitAsync();
 
 		return await MapearParaResponseAsync(turma);
 	}
@@ -275,6 +280,7 @@ public class TurmaService
 	/// </summary>
 	public async Task<TurmaResponse?> AdicionarAlunoAsync(int turmaId, int alunoId, int? atorId = null, TipoUsuario? tipoAtor = null)
 	{
+		await using var transacao = await BloquearTurmaAsync(turmaId);
 		var turma = await _context.Turmas
 			.Include(t => t.Alunos)
 			.FirstOrDefaultAsync(t => t.Id == turmaId);
@@ -294,7 +300,10 @@ public class TurmaService
 			throw new InvalidOperationException("Aluno j� est� matriculado nesta turma.");
 
 		turma.Alunos.Add(aluno);
+		await SincronizarParticipacoesAsync(turma, turma.Alunos.Select(a => a.Id).ToArray());
 		await _context.SaveChangesAsync();
+		if (transacao != null)
+			await transacao.CommitAsync();
 
 		return await MapearParaResponseAsync(turma);
 	}
@@ -304,6 +313,7 @@ public class TurmaService
 	/// </summary>
 	public async Task<TurmaResponse?> RemoverAlunoAsync(int turmaId, int alunoId, int? atorId = null, TipoUsuario? tipoAtor = null)
 	{
+		await using var transacao = await BloquearTurmaAsync(turmaId);
 		var turma = await _context.Turmas
 			.Include(t => t.Alunos)
 			.FirstOrDefaultAsync(t => t.Id == turmaId);
@@ -319,9 +329,57 @@ public class TurmaService
 			throw new InvalidOperationException("Aluno n�o est� matriculado nesta turma.");
 
 		turma.Alunos.Remove(aluno);
+		await SincronizarParticipacoesAsync(turma, turma.Alunos.Select(a => a.Id).ToArray());
 		await _context.SaveChangesAsync();
+		if (transacao != null)
+			await transacao.CommitAsync();
 
 		return await MapearParaResponseAsync(turma);
+	}
+
+	private async Task<IDbContextTransaction?> BloquearTurmaAsync(int turmaId)
+	{
+		if (!_context.Database.IsRelational()) return null;
+		var transacao = await _context.Database.BeginTransactionAsync();
+		try
+		{
+			await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT `Id` FROM `Turmas` WHERE `Id` = {turmaId} FOR UPDATE");
+			return transacao;
+		}
+		catch
+		{
+			await transacao.DisposeAsync();
+			throw;
+		}
+	}
+
+	private async Task SincronizarParticipacoesAsync(Turma turma, IReadOnlyCollection<int> matriculados)
+	{
+		if (turma.EscolaId is not int escolaId) return;
+		var elegiveis = await _context.VinculosEscolares
+			.Where(v => matriculados.Contains(v.UsuarioId) && v.EscolaId == escolaId &&
+				v.Ativo && v.Escola.Ativa && v.Usuario.Ativo)
+			.Select(v => v.UsuarioId)
+			.ToListAsync();
+		var aplicacoes = await _context.AplicacoesDitados
+			.Where(a => a.TurmaId == turma.Id && a.EscolaId == escolaId && a.Ativa)
+			.Include(a => a.Participacoes)
+			.ToListAsync();
+		var agora = DateTime.UtcNow;
+		foreach (var aplicacao in aplicacoes)
+		{
+			foreach (var participacao in aplicacao.Participacoes.Where(p => !matriculados.Contains(p.AlunoId)))
+				participacao.RevogadaEm ??= agora;
+
+			foreach (var alunoId in elegiveis)
+			{
+				var participacao = aplicacao.Participacoes.FirstOrDefault(p => p.AlunoId == alunoId);
+				if (participacao == null)
+					aplicacao.Participacoes.Add(new ParticipacaoAplicacao { AlunoId = alunoId, ConcedidaEm = agora });
+				else
+					participacao.RevogadaEm = null;
+			}
+		}
 	}
 
 	private async Task<bool> PodeOperarTurmaAsync(int turmaId, int atorId, TipoUsuario tipoAtor)

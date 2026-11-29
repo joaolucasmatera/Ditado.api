@@ -24,6 +24,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Fixtures/ImportacaoAlunos/chamada.doc*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Ditado.API\Ditado.API.csproj" />
     <ProjectReference Include="..\Ditado.Aplicacao\Ditado.Aplicacao.csproj" />
     <ProjectReference Include="..\Ditado.Dominio\Ditado.Dominio.csproj" />

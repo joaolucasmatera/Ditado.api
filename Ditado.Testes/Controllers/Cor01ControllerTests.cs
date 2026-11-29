@@ -1,6 +1,9 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.DTOs.Marketplace;
 using Ditado.Aplicacao.DTOs.Professores;
@@ -17,6 +20,132 @@ namespace Ditado.Testes.Controllers;
 
 public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIntegracaoBase(factory)
 {
+    [Fact]
+    public async Task PreviaCsvReconheceCabecalhoComSublinhadoEPreservaMatricula()
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        const string csv = """
+            numero_chamada,matricula,nome
+            01,00042,Ana de teste
+            999,M-23,Bruno de teste
+            1.5,00050,Carla de teste
+            ,00051,Daniel de teste
+            texto,00052,Elisa de teste
+            1000,00053,Fabio de teste
+            +20,00054,Gael de teste
+            22,00055,Ia
+            23,123456789012345678901,Hugo de teste
+            """;
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(csv, Encoding.UTF8, "text/csv"), "arquivo", "chamada.csv");
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        var linhas = Assert.IsType<List<ImportarAlunoLinhaResponse>>(
+            await resposta.Content.ReadFromJsonAsync<List<ImportarAlunoLinhaResponse>>());
+
+        Assert.Equal(9, linhas.Count);
+        Assert.Equal((1, "Ana de teste", "00042", true),
+            (linhas[0].NumeroChamada!.Value, linhas[0].Nome, linhas[0].Matricula, linhas[0].Valida));
+        Assert.Equal((999, "Bruno de teste", "M-23", true),
+            (linhas[1].NumeroChamada!.Value, linhas[1].Nome, linhas[1].Matricula, linhas[1].Valida));
+        Assert.All(linhas.Skip(2).Take(5), linha =>
+        {
+            Assert.False(linha.Valida);
+            Assert.Null(linha.NumeroChamada);
+            Assert.Contains("1 a 999", Assert.Single(linha.Pendencias));
+        });
+        Assert.Contains("nome", Assert.Single(linhas[7].Pendencias));
+        Assert.Contains("matrícula", Assert.Single(linhas[8].Pendencias));
+    }
+
+    [Theory]
+    [InlineData("doc")]
+    [InlineData("docx")]
+    public async Task PreviaWordImportaTabelaComMatriculaEDeixaCamposAusentesParaRevisao(string extensao)
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        var nome = $"chamada.{extensao}";
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ImportacaoAlunos", nome))), "arquivo", nome);
+
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        var linhas = Assert.IsType<List<ImportarAlunoLinhaResponse>>(
+            await resposta.Content.ReadFromJsonAsync<List<ImportarAlunoLinhaResponse>>());
+        Assert.Collection(linhas,
+            linha => Assert.Equal((2, (int?)1, "Ana de Teste", "00042", true),
+                (linha.Linha, linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)),
+            linha => Assert.Equal(((int?)999, "João de Teste", "", true),
+                (linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)),
+            linha =>
+            {
+                Assert.False(linha.Valida);
+                Assert.Null(linha.NumeroChamada);
+                Assert.Equal("", linha.Nome);
+                Assert.Equal("00045", linha.Matricula);
+            },
+            linha =>
+            {
+                Assert.False(linha.Valida);
+                Assert.Null(linha.NumeroChamada);
+                Assert.Equal("Carla de Teste", linha.Nome);
+            });
+    }
+
+    [Fact]
+    public async Task PreviaDocxReconheceCabecalhoNumeroChamadaAbreviado()
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        XElement Linha(params string[] valores) => new(w + "tr", valores.Select(valor =>
+            new XElement(w + "tc", new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", valor))))));
+
+        var tabela = new XElement(w + "tbl",
+            Linha("Nº chamada", "Matrícula", "Nome do aluno"),
+            Linha("07", "00042", "Ana de Teste"),
+            Linha("", "00043", "Bruno de Teste"));
+        var documento = new XDocument(new XElement(w + "document", new XElement(w + "body", tabela)));
+        using var arquivo = new MemoryStream();
+        using (var zip = new ZipArchive(arquivo, ZipArchiveMode.Create, leaveOpen: true))
+        using (var xml = zip.CreateEntry("word/document.xml").Open())
+            documento.Save(xml);
+        arquivo.Position = 0;
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(arquivo), "arquivo", "chamada.docx");
+
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        var linhas = Assert.IsType<List<ImportarAlunoLinhaResponse>>(
+            await resposta.Content.ReadFromJsonAsync<List<ImportarAlunoLinhaResponse>>());
+        Assert.Collection(linhas,
+            linha => Assert.Equal(((int?)7, "Ana de Teste", "00042", true),
+                (linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)),
+            linha => Assert.Equal(((int?)null, "Bruno de Teste", "00043", false),
+                (linha.NumeroChamada, linha.Nome, linha.Matricula, linha.Valida)));
+    }
+
+    [Theory]
+    [InlineData("doc")]
+    [InlineData("docx")]
+    public async Task PreviaWordRejeitaArquivoIlegivelComMensagemDeValidacao(string extensao)
+    {
+        var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        AdicionarTokenAutorizacao(professor.Token);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent("conteúdo de teste"), "arquivo", $"invalido.{extensao}");
+
+        using var resposta = await Client.PostAsync("/api/Usuarios/importar-alunos/preview", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, resposta.StatusCode);
+        var erro = await resposta.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("Não foi possível ler o arquivo do Word", erro.GetProperty("mensagem").GetString());
+    }
+
     [Fact]
     public async Task CadastroComNomesLongosGeraCodigosDistintosEPermiteAcessoDosDoisAlunos()
     {
@@ -72,9 +201,9 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
             AdicionarTokenAutorizacao(login.Token);
             var realizar = Assert.IsType<DitadoParaRealizarResponse>(await GetAsync<DitadoParaRealizarResponse>($"{url}/realizar"));
             var segmentoId = realizar.Segmentos.First(s => s.SegmentoId.HasValue).SegmentoId!.Value;
-            var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter",
+            var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter",
                 new SubmeterRespostaRequest { Respostas = [new() { SegmentoId = segmentoId, Resposta = "cafe" }] }));
-            Assert.Equal(regraId, Assert.Single(resultado.Detalhes.Single(d => d.SegmentoId == segmentoId).Classificacoes).ErroCatalogoId);
+            Assert.False(Assert.Single(resultado.Detalhes, d => d.SegmentoId == segmentoId).Correto);
         }
     }
 
@@ -115,9 +244,9 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         AdicionarTokenAutorizacao(login.Token);
         var realizar = Assert.IsType<DitadoParaRealizarResponse>(await GetAsync<DitadoParaRealizarResponse>($"{url}/realizar"));
         var segmentoId = realizar.Segmentos.First(s => s.SegmentoId.HasValue).SegmentoId!.Value;
-        var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter",
+        var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter",
             new SubmeterRespostaRequest { Respostas = [new() { SegmentoId = segmentoId, Resposta = "cafe" }] }));
-        Assert.Equal(regraId, Assert.Single(resultado.Detalhes.Single(d => !d.RespostaAusente).Classificacoes).ErroCatalogoId);
+        Assert.False(Assert.Single(resultado.Detalhes, d => !d.RespostaAusente).Correto);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DitadoDbContext>();
@@ -263,17 +392,13 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         Assert.Equal(HttpStatusCode.NotFound, (await PostAsyncRaw($"{url}/submeter", pedido)).StatusCode);
 
         AdicionarTokenAutorizacao(aluno.Token);
-        var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", pedido));
+        var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", pedido));
         Assert.Equal(1, resultado.Acertos);
         Assert.Equal(33.33m, resultado.Nota);
         Assert.Equal("café", resultado.Detalhes[0].RespostaEsperada);
         Assert.Equal("Cafe", resultado.Detalhes[0].RespostaFornecida);
-        Assert.Equal(2, resultado.Detalhes[0].TiposErro.Count);
-        Assert.Contains(resultado.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[0] && c.Nome == "Regra Acentuacao" && c.TipoErro == 2);
-        Assert.Contains(resultado.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[1] && c.TipoErro == 28);
-        Assert.Empty(resultado.Detalhes[1].Classificacoes);
-        Assert.Empty(resultado.Detalhes[1].TiposErro);
-        Assert.Equal(nameof(EstadoClassificacao.NaoClassificado), resultado.Detalhes[1].EstadoClassificacao);
+        Assert.False(resultado.Detalhes[1].Correto);
+        Assert.Empty(resultado.Detalhes[1].Dicas);
         Assert.True(resultado.Detalhes[2].Correto);
 
         var tentativa = await db.RespostaDitados.AsNoTracking().Include(r => r.RespostasSegmentos)
@@ -284,6 +409,14 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
             .Select(t => t.ErroCatalogoId!.Value).Order());
 
         AdicionarTokenAutorizacao(professor.Token);
+        var historico = Assert.Single((await GetAsync<List<TentativaAlunoProfessorDto>>(
+            $"/api/Professores/turmas/{turma.Id}/alunos/{aluno.Id}/ditados/{criado.Id}/tentativas"))!).Resultado;
+        Assert.Equal(2, historico.Detalhes[0].TiposErro.Count);
+        Assert.Contains(historico.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[0] && c.Nome == "Regra Acentuacao" && c.TipoErro == 2);
+        Assert.Contains(historico.Detalhes[0].Classificacoes, c => c.ErroCatalogoId == regras[1] && c.TipoErro == 28);
+        Assert.Empty(historico.Detalhes[1].Classificacoes);
+        Assert.Empty(historico.Detalhes[1].TiposErro);
+        Assert.Equal(nameof(EstadoClassificacao.NaoClassificado), historico.Detalhes[1].EstadoClassificacao);
         var bloqueado = await Client.PutAsJsonAsync(url, new { erroCatalogoIds = new[] { regras[2] } });
         Assert.Equal(HttpStatusCode.BadRequest, bloqueado.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Client.PutAsJsonAsync(url, new { titulo = "Título atualizado" })).StatusCode);
@@ -384,11 +517,8 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         {
             Respostas = [new() { SegmentoId = lacunas[1], Resposta = "pato" }, new() { SegmentoId = lacunas[2], Resposta = "gato" }]
         };
-        var anterior = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", pedido));
-        var classificacao = Assert.Single(anterior.Detalhes.Single(d => d.SegmentoId == lacunas[1]).Classificacoes);
+        var anterior = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", pedido));
         Assert.True(anterior.Detalhes.Single(d => d.SegmentoId == lacunas[0]).RespostaAusente);
-        Assert.Equal(erroId, classificacao.ErroCatalogoId);
-        Assert.Equal((int)TipoErro.ComplexidadeSilabica, classificacao.TipoErro);
 
         AdicionarTokenAutorizacao(await ObterTokenAdminAsync());
         Assert.Equal(HttpStatusCode.NoContent, (await PostAsyncRaw($"/api/ErrosCatalogo/{erroId}/arquivar", new { })).StatusCode);
@@ -399,9 +529,9 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsyncRaw($"/api/Turmas/{novaTurma.Id}/ditados", atribuicao)).StatusCode);
 
         AdicionarTokenAutorizacao(aluno.Token);
-        var nova = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter", pedido));
+        var nova = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter", pedido));
         Assert.Equal(33.33m, nova.Nota);
-        Assert.Equal(classificacao, Assert.Single(nova.Detalhes.Single(d => d.SegmentoId == lacunas[1]).Classificacoes));
+        Assert.Equal(anterior.Detalhes[1].Correto, nova.Detalhes[1].Correto);
 
         var aplicacao = await db.AplicacoesDitados.AsNoTracking().SingleAsync(a => a.DitadoId == ditado.Id);
         var tentativas = await db.RespostaDitados.AsNoTracking().Where(r => r.DitadoId == ditado.Id)
@@ -446,18 +576,16 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         AdicionarTokenAutorizacao(aluno.Token);
         var url = $"/api/Ditados/{ditado.Id}";
         Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw($"{url}/realizar")).StatusCode);
-        var resultado = Assert.IsType<ResultadoDitadoResponse>(await PostAsync<ResultadoDitadoResponse>($"{url}/submeter",
+        var resultado = Assert.IsType<ResultadoAlunoResponse>(await PostAsync<ResultadoAlunoResponse>($"{url}/submeter",
             new SubmeterRespostaRequest
             {
                 Respostas = [new() { SegmentoId = lacuna.Id, Resposta = "cafe" }, new() { SegmentoId = outraLacuna.Id, Resposta = "gato" }]
             }));
         Assert.Equal(50m, resultado.Nota);
         Assert.Equal(1, resultado.Acertos);
-        Assert.Equal(nameof(EstadoClassificacao.NaoClassificado), resultado.Detalhes[0].EstadoClassificacao);
-        Assert.Null(resultado.Detalhes[0].MetodoClassificacao);
-        Assert.Empty(resultado.Detalhes[0].TiposErro);
-        Assert.Empty(resultado.Detalhes[0].Classificacoes);
-        Assert.Equal(nameof(EstadoClassificacao.NaoSeAplica), resultado.Detalhes[1].EstadoClassificacao);
+        Assert.False(resultado.Detalhes[0].Correto);
+        Assert.Empty(resultado.Detalhes[0].Dicas);
+        Assert.True(resultado.Detalhes[1].Correto);
 
         var tentativas = await db.RespostaDitados.AsNoTracking().Where(r => r.DitadoId == ditado.Id)
             .Include(r => r.RespostasSegmentos).ThenInclude(r => r.TiposErro).ToListAsync();
@@ -503,7 +631,12 @@ public class Cor01ControllerTests(CustomWebApplicationFactory factory) : TesteIn
         var submissao = paths.GetProperty("/api/Ditados/{id}/submeter").GetProperty("post");
         var resultado = paths.GetProperty("/api/Alunos/tentativas/{tentativaId}/resultado").GetProperty("get");
         Assert.Contains("categoriaPedagogica", submissao.GetProperty("description").GetString());
-        Assert.Contains("categoriaPedagogica", resultado.GetProperty("description").GetString());
+        Assert.Contains("estadoDica", resultado.GetProperty("description").GetString());
+        var detalheAluno = schemas.GetProperty("DetalheRespostaAlunoDto").GetProperty("properties");
+        Assert.True(detalheAluno.TryGetProperty("dicas", out _));
+        Assert.False(detalheAluno.TryGetProperty("classificacoes", out _));
+        Assert.Contains(submissao.GetProperty("responses").GetProperty("200").GetProperty("content").EnumerateObject(),
+            tipo => tipo.Value.GetProperty("schema").GetProperty("anyOf").GetArrayLength() == 2);
         Assert.Contains("legados sem seleção", submissao.GetProperty("description").GetString());
         var cadastro = swagger.GetProperty("paths").GetProperty("/api/Usuarios/alunos-manual").GetProperty("post");
         Assert.Contains("E12-T34-N003", cadastro.GetProperty("description").GetString());

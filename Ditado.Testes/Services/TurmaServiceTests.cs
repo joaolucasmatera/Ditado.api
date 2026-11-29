@@ -76,6 +76,53 @@ public class TurmaServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MatriculaPosteriorSincronizaAplicacoesAtivasEReutilizaParticipacao()
+	{
+		var professor = await CriarProfessorAsync();
+		var turma = await CriarTurmaAsync(professor.Id);
+		var escola = new Escola { Nome = "Escola de teste", Ativa = true };
+		turma.Escola = escola;
+		var aluno = new Usuario
+		{
+			Nome = "Aluno de teste", Login = "aluno@teste.invalid", Tipo = TipoUsuario.Aluno, Ativo = true,
+			SenhaHash = "hash sintético"
+		};
+		aluno.VinculosEscolares.Add(new VinculoEscolar { Escola = escola, Papel = PapelEscolar.Aluno, Ativo = true });
+		_context.Usuarios.Add(aluno);
+		await _context.SaveChangesAsync();
+		var ditado = await CriarDitadoAsync(professor.Id);
+		var ditadoInativo = await CriarDitadoAsync(professor.Id);
+		var ativa = new AplicacaoDitado { Turma = turma, Escola = escola, Ditado = ditado, DataLimite = DateTime.UtcNow.AddDays(1) };
+		var inativa = new AplicacaoDitado { Turma = turma, Escola = escola, Ditado = ditadoInativo, Ativa = false };
+		_context.AplicacoesDitados.AddRange(ativa, inativa);
+		turma.Alunos.Add(aluno);
+		await _context.SaveChangesAsync();
+
+		// Matrícula existente sem participante, como nos registros anteriores à correção.
+		await _turmaService.AtualizarTurmaAsync(turma.Id, new AtualizarTurmaRequest { AlunosIds = [aluno.Id] });
+		var consultaAluno = new AlunoService(_context);
+		Assert.Equal(ditado.Id, Assert.Single(await consultaAluno.ListarMeusDitadosAsync(aluno.Id)).DitadoId);
+		var participacao = Assert.Single(await _context.ParticipacoesAplicacoes.ToListAsync());
+
+		await _turmaService.AtualizarTurmaAsync(turma.Id, new AtualizarTurmaRequest { AlunosIds = [] });
+		Assert.NotNull(participacao.RevogadaEm);
+		Assert.Empty(await consultaAluno.ListarMeusDitadosAsync(aluno.Id));
+
+		await _turmaService.AtualizarTurmaAsync(turma.Id, new AtualizarTurmaRequest { AlunosIds = [aluno.Id] });
+		Assert.Null(participacao.RevogadaEm);
+		Assert.Equal(ditado.Id, Assert.Single(await consultaAluno.ListarMeusDitadosAsync(aluno.Id)).DitadoId);
+		Assert.Same(participacao, Assert.Single(await _context.ParticipacoesAplicacoes.ToListAsync()));
+
+		await _turmaService.RemoverAlunoAsync(turma.Id, aluno.Id);
+		Assert.NotNull(participacao.RevogadaEm);
+		Assert.Empty(await consultaAluno.ListarMeusDitadosAsync(aluno.Id));
+
+		await _turmaService.AdicionarAlunoAsync(turma.Id, aluno.Id);
+		Assert.Null(participacao.RevogadaEm);
+		Assert.Equal(ditado.Id, Assert.Single(await consultaAluno.ListarMeusDitadosAsync(aluno.Id)).DitadoId);
+	}
+
+	[Fact]
 	public async Task AtribuirDitado_ComDadosValidos_DeveAtribuirComSucesso()
 	{
 		// Arrange

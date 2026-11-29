@@ -40,6 +40,7 @@ builder.Services.AddCors(options =>
 // Swagger com JWT
 builder.Services.AddSwaggerGen(c =>
 {
+    c.OperationFilter<Ditado.API.OpenApi.ResultadoSubmissaoOperationFilter>();
     c.SwaggerDoc("v1", new OpenApiInfo 
     { 
         Title = "Ditado API", 
