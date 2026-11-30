@@ -1,4 +1,5 @@
 using Ditado.Aplicacao.DTOs.Professores;
+using Ditado.API.Llm;
 using Ditado.Aplicacao.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,21 +24,54 @@ public class ProfessoresController : ControllerBase
     /// Retorna o painel geral do professor no período observado dos últimos 90 dias.
     /// </summary>
     /// <remarks>
-    /// Os agregados incluem somente turmas autorizadas do professor e preservam a evolução
-    /// observada, sem fabricar tendência, risco ou posição na turma.
+    /// Acerto médio usa as lacunas das melhores tentativas do período, uma por aluno e atribuição.
+    /// Ditados realizados conta cada atribuição com pelo menos uma entrega. O ranking de palavras
+    /// usa todas as tentativas elegíveis. Todos os dados respeitam o escopo do professor autenticado.
     /// </remarks>
+    /// <param name="paginaAlunos">Página de alunos acompanhados, a partir de 1 (20 itens por página).</param>
+    /// <param name="paginaPalavras">Página de palavras com mais erros, a partir de 1 (10 itens por página).</param>
     /// <response code="200">Painel calculado com sucesso; quando não há dados, os contadores ficam em zero e a média é nula.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o painel.</response>
     [HttpGet("painel")]
     [ProducesResponseType(typeof(PainelProfessorDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public async Task<ActionResult<PainelProfessorDto>> ObterPainel()
+    public async Task<ActionResult<PainelProfessorDto>> ObterPainel(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaAlunos = 1,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1)
     {
         var professorId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
-        return Ok(await _professorService.ObterPainelAsync(professorId));
+        return Ok(await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras));
     }
+
+    /// <summary>Gera feedback pedagógico para a visão geral autorizada do professor.</summary>
+    /// <remarks>Envia ao provedor apenas os agregados do recorte. A geração é sob demanda.</remarks>
+    /// <response code="200">Feedback em texto simples.</response>
+    /// <response code="400">O recorte não possui respostas suficientes para a análise.</response>
+    /// <response code="401">Não autenticado.</response>
+    /// <response code="403">Sem permissão para consultar o recorte.</response>
+    /// <response code="503">A geração de feedback está indisponível.</response>
+    [HttpPost("painel/feedback")]
+    [ProducesResponseType(typeof(FeedbackProfessorResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<FeedbackProfessorResponse>> GerarFeedbackPainel(
+        [FromServices] FeedbackProfessorClient client, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var painel = await _professorService.ObterPainelAsync(professorId);
+        if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte não tem respostas avaliadas." });
+        var texto = await client.GerarAsync(painel, ct);
+        if (texto is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
+            new { mensagem = "Não foi possível gerar o feedback." });
+        return Ok(new FeedbackProfessorResponse(texto));
+    }
+
+    public sealed record FeedbackProfessorResponse(string Texto);
 
     /// <summary>
     /// Lista todos os ditados atribu�dos pelo professor logado

@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ditado.Aplicacao.Services;
 
-public class ProfessorService
+public partial class ProfessorService
 {
     private readonly DitadoDbContext _context;
 
@@ -40,137 +40,6 @@ public class ProfessorService
                   !_context.TurmaDitados.Any(td => td.TurmaId != turmaId && td.DitadoId == ditadoId &&
                       td.DataAtribuicao <= r.DataRealizacao &&
                       (r.EscolaId == null || td.Turma.EscolaId == null || td.Turma.EscolaId == r.EscolaId))));
-
-    /// <summary>
-    /// Calcula os indicadores gerais do professor somente para as turmas que ele pode consultar.
-    /// A leitura aceita as atribuições modernas e o vínculo legado durante a transição do produto.
-    /// </summary>
-    public async Task<PainelProfessorDto> ObterPainelAsync(int professorId)
-    {
-        var fim = DateTime.UtcNow;
-        var inicio = fim.Date.AddDays(-89);
-        var painel = new PainelProfessorDto
-        {
-            PeriodoInicio = inicio,
-            PeriodoFim = fim
-        };
-
-        var turmas = await TurmasDoProfessor(professorId)
-            .AsNoTracking()
-            .Select(t => new { t.Id, t.EscolaId, t.Nome, t.Serie })
-            .ToListAsync();
-
-        painel.TurmasAcompanhadas = turmas.Count;
-        if (turmas.Count == 0)
-            return painel;
-
-        var turmaIds = turmas.Select(t => t.Id).ToHashSet();
-        var turmaPorId = turmas.ToDictionary(t => t.Id);
-        var alunosPorTurma = await _context.Turmas
-            .AsNoTracking()
-            .Where(t => turmaIds.Contains(t.Id))
-            .SelectMany(t => t.Alunos
-                .Where(a => a.Ativo && a.Tipo == TipoUsuario.Aluno)
-                .Select(a => new { t.Id, AlunoId = a.Id }))
-            .ToListAsync();
-        var alunosDaTurma = alunosPorTurma
-            .GroupBy(a => a.Id)
-            .ToDictionary(g => g.Key, g => g.Select(a => a.AlunoId).ToHashSet());
-        painel.AlunosAcompanhados = alunosPorTurma.Select(a => a.AlunoId).Distinct().Count();
-
-        var aplicacoes = await _context.AplicacoesDitados
-            .AsNoTracking()
-            .Include(a => a.Participacoes)
-            .Where(a => turmaIds.Contains(a.TurmaId) && a.Ativa)
-            .ToListAsync();
-        var atribuicoesLegadas = await _context.TurmaDitados
-            .AsNoTracking()
-            .Where(td => turmaIds.Contains(td.TurmaId))
-            .ToListAsync();
-
-        var atribuicoes = new HashSet<(int TurmaId, int DitadoId)>();
-        foreach (var aplicacao in aplicacoes.Where(a =>
-                     turmaPorId.TryGetValue(a.TurmaId, out var turma) &&
-                     turma.EscolaId == a.EscolaId &&
-                     a.DataAtribuicao >= inicio && a.DataAtribuicao <= fim))
-            atribuicoes.Add((aplicacao.TurmaId, aplicacao.DitadoId));
-        foreach (var legado in atribuicoesLegadas.Where(td => td.DataAtribuicao >= inicio && td.DataAtribuicao <= fim))
-            atribuicoes.Add((legado.TurmaId, legado.DitadoId));
-
-        var ditadoIds = aplicacoes.Select(a => a.DitadoId)
-            .Concat(atribuicoesLegadas.Select(td => td.DitadoId))
-            .Distinct()
-            .ToList();
-        var respostas = ditadoIds.Count == 0
-            ? new List<RespostaDitado>()
-            : await _context.RespostaDitados
-                .AsNoTracking()
-                .Where(r => ditadoIds.Contains(r.DitadoId) &&
-                            r.DataRealizacao >= inicio && r.DataRealizacao <= fim &&
-                            r.Aluno.Tipo == TipoUsuario.Aluno && r.Aluno.Ativo)
-                .ToListAsync();
-
-        var aplicacaoPorId = aplicacoes.ToDictionary(a => a.Id);
-        var respostasElegiveis = new List<(int TurmaId, int DitadoId, RespostaDitado Resposta)>();
-        foreach (var resposta in respostas)
-        {
-            if (resposta.AplicacaoDitadoId is int aplicacaoId)
-            {
-                if (aplicacaoPorId.TryGetValue(aplicacaoId, out var aplicacao) &&
-                    alunosDaTurma.TryGetValue(aplicacao.TurmaId, out var alunos) &&
-                    alunos.Contains(resposta.AlunoId) &&
-                    aplicacao.Participacoes.Any(p => p.AlunoId == resposta.AlunoId && !p.RevogadaEm.HasValue))
-                    respostasElegiveis.Add((aplicacao.TurmaId, aplicacao.DitadoId, resposta));
-                continue;
-            }
-
-            // Respostas antigas não carregam AplicacaoDitadoId. Só são aceitas quando a
-            // atribuição e a turma identificam uma única origem para evitar vazamento.
-            var candidatas = atribuicoesLegadas
-                .Where(td => td.DitadoId == resposta.DitadoId &&
-                             td.DataAtribuicao <= resposta.DataRealizacao &&
-                             alunosDaTurma.TryGetValue(td.TurmaId, out var alunos) && alunos.Contains(resposta.AlunoId) &&
-                             (resposta.EscolaId == null || turmaPorId[td.TurmaId].EscolaId == null ||
-                              turmaPorId[td.TurmaId].EscolaId == resposta.EscolaId))
-                .ToList();
-            if (candidatas.Count == 1)
-                respostasElegiveis.Add((candidatas[0].TurmaId, candidatas[0].DitadoId, resposta));
-        }
-
-        painel.RespostasAvaliadas = respostasElegiveis.Count;
-        painel.AcertoMedio = respostasElegiveis.Count == 0
-            ? null
-            : Math.Round(respostasElegiveis.Average(r => r.Resposta.Nota), 2);
-        painel.DitadosRealizados = atribuicoes.Count;
-
-        painel.Evolucao = respostasElegiveis
-            .GroupBy(r => (int)Math.Floor((r.Resposta.DataRealizacao.Date - inicio.Date).TotalDays / 14))
-            .OrderBy(g => g.Key)
-            .Select(g => new PainelProfessorEvolucaoDto
-            {
-                Periodo = inicio.Date.AddDays(g.Key * 14),
-                AcertoMedio = Math.Round(g.Average(r => r.Resposta.Nota), 2),
-                RespostasAvaliadas = g.Count()
-            })
-            .ToList();
-
-        painel.Turmas = turmas.Select(turma =>
-        {
-            var respostasDaTurma = respostasElegiveis.Where(r => r.TurmaId == turma.Id).ToList();
-            return new PainelProfessorTurmaDto
-            {
-                TurmaId = turma.Id,
-                TurmaNome = turma.Nome,
-                Serie = turma.Serie,
-                AlunosAcompanhados = alunosDaTurma.TryGetValue(turma.Id, out var alunos) ? alunos.Count : 0,
-                DitadosRealizados = atribuicoes.Count(a => a.TurmaId == turma.Id),
-                RespostasAvaliadas = respostasDaTurma.Count,
-                AcertoMedio = respostasDaTurma.Count == 0 ? null : Math.Round(respostasDaTurma.Average(r => r.Resposta.Nota), 2)
-            };
-        }).ToList();
-
-        return painel;
-    }
 
     public async Task<List<TentativaAlunoProfessorDto>?> ListarTentativasAlunoAsync(int turmaId, int ditadoId,
         int alunoId, int professorId)

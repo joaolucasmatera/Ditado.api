@@ -7,11 +7,28 @@ public sealed class PainelProfessorDto
     public int TurmasAcompanhadas { get; set; }
     public int AlunosAcompanhados { get; set; }
     public decimal? AcertoMedio { get; set; }
+    public long Acertos { get; set; }
     public int RespostasAvaliadas { get; set; }
     public int DitadosRealizados { get; set; }
     public string ReferenciaComparativa { get; set; } = "Média das turmas autorizadas no período";
     public List<PainelProfessorEvolucaoDto> Evolucao { get; set; } = new();
     public List<PainelProfessorTurmaDto> Turmas { get; set; } = new();
+    public List<PainelProfessorAlunoDto> Alunos { get; set; } = new();
+    public bool TemMaisAlunos { get; set; }
+    public List<PainelProfessorErroDto> Erros { get; set; } = new();
+    public int RespostasAguardandoClassificacao { get; set; }
+    public List<PainelProfessorPalavraDto> Palavras { get; set; } = new();
+    public bool TemMaisPalavras { get; set; }
+}
+
+public sealed record PainelProfessorAlunoDto(int AlunoId, int TurmaId, string Nome, string TurmaNome,
+    decimal? AcertoMedio, DateTime? UltimoDitado);
+
+public sealed record PainelProfessorErroDto(string Nome, int Ocorrencias, int RespostasAvaliadas);
+
+public sealed record PainelProfessorPalavraDto(string Palavra, int Erros, int Avaliacoes)
+{
+    public decimal PercentualErros => Math.Round(100m * Erros / Avaliacoes, 2);
 }
 
 public sealed class PainelProfessorEvolucaoDto

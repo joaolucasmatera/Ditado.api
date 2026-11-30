@@ -22,6 +22,7 @@ builder.Services.PostConfigure<LlmOptions>(o =>
         bool.TryParse(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), out var emContainer) && emContainer;
 });
 builder.Services.AddSingleton<LlmRouterDiagnostics>();
+builder.Services.AddScoped<Ditado.API.Llm.FeedbackProfessorClient>();
 builder.Services.AddHttpClient("Llm")
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
     .RedactLoggedHeaders(_ => true);

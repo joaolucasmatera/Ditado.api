@@ -785,7 +785,11 @@ namespace Ditado.Infra.Migrations
 
                     b.HasIndex("AlunoId", "DitadoId", "DataRealizacao");
 
+                    b.HasIndex("AplicacaoDitadoId", "DataRealizacao");
+
                     b.HasIndex("AplicacaoDitadoId", "AlunoId", "DataRealizacao");
+
+                    b.HasIndex("DitadoId", "AplicacaoDitadoId", "DataRealizacao");
 
                     b.ToTable("RespostasDitados", (string)null);
                 });
