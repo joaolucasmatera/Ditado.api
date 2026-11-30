@@ -52,7 +52,7 @@ public class ProfessoresController : ControllerBase
 
     /// <summary>Gera feedback pedagógico para a visão geral autorizada do professor.</summary>
     /// <remarks>Envia ao provedor apenas os agregados do recorte. O texto salvo fica disponível no GET do painel.</remarks>
-    /// <response code="200">Feedback salvo, com texto em formato simples e data de geração.</response>
+    /// <response code="200">Feedback salvo, com texto, data de geração e identificação do provedor/modelo de IA quando disponível.</response>
     /// <response code="400">O recorte não possui respostas suficientes para a análise.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o recorte.</response>

@@ -23,8 +23,8 @@ public sealed class FeedbackProfessorService(DitadoDbContext context, ProfessorS
                 f.Escopo == painel.FeedbackEscopo && f.PeriodoInicio == painel.PeriodoInicio &&
                 f.PeriodoFim == painel.PeriodoFim && f.CriadoEm > corte)
             .OrderByDescending(f => f.CriadoEm).ThenByDescending(f => f.Id)
-            .Select(f => new { f.Texto, f.CriadoEm }).FirstOrDefaultAsync(ct);
-        return salvo is null ? null : new(salvo.Texto, DateTime.SpecifyKind(salvo.CriadoEm, DateTimeKind.Utc));
+            .Select(f => new { f.Texto, f.CriadoEm, f.Provedor, f.Modelo }).FirstOrDefaultAsync(ct);
+        return salvo is null ? null : new(salvo.Texto, DateTime.SpecifyKind(salvo.CriadoEm, DateTimeKind.Utc), salvo.Provedor, salvo.Modelo);
     }
 
     public async Task<PainelProfessorFeedbackDto?> SalvarAsync(int professorId, PainelProfessorDto painel,
@@ -40,7 +40,7 @@ public sealed class FeedbackProfessorService(DitadoDbContext context, ProfessorS
         };
         context.FeedbacksProfessores.Add(feedback);
         await context.SaveChangesAsync(ct);
-        return new(feedback.Texto, feedback.CriadoEm);
+        return new(feedback.Texto, feedback.CriadoEm, feedback.Provedor, feedback.Modelo);
     }
 
     public async Task RemoverExpiradosAsync(CancellationToken ct)

@@ -24,7 +24,7 @@ public sealed class PainelProfessorDto
     internal int? FeedbackEscolaId { get; set; }
 }
 
-public sealed record PainelProfessorFeedbackDto(string Texto, DateTime CriadoEm);
+public sealed record PainelProfessorFeedbackDto(string Texto, DateTime CriadoEm, string? Provedor, string? Modelo);
 
 public sealed record PainelProfessorAlunoDto(int AlunoId, int TurmaId, string Nome, string TurmaNome,
     decimal? AcertoMedio, DateTime? UltimoDitado);
