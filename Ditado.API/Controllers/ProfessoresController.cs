@@ -27,6 +27,7 @@ public class ProfessoresController : ControllerBase
     /// Acerto médio usa as lacunas das melhores tentativas do período, uma por aluno e atribuição.
     /// Ditados realizados conta cada atribuição com pelo menos uma entrega. O ranking de palavras
     /// usa todas as tentativas elegíveis. Todos os dados respeitam o escopo do professor autenticado.
+    /// O feedback salvo é incluído quando pertence ao mesmo recorte e continua dentro da retenção.
     /// </remarks>
     /// <param name="paginaAlunos">Página de alunos acompanhados, a partir de 1 (20 itens por página).</param>
     /// <param name="paginaPalavras">Página de palavras com mais erros, a partir de 1 (10 itens por página).</param>
@@ -39,39 +40,45 @@ public class ProfessoresController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<PainelProfessorDto>> ObterPainel(
+        [FromServices] FeedbackProfessorService feedbackService, CancellationToken ct,
         [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaAlunos = 1,
         [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1)
     {
-        var professorId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
-        return Ok(await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras));
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var painel = await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras);
+        painel.Feedback = await feedbackService.BuscarAsync(professorId, painel, ct);
+        return Ok(painel);
     }
 
     /// <summary>Gera feedback pedagógico para a visão geral autorizada do professor.</summary>
-    /// <remarks>Envia ao provedor apenas os agregados do recorte. A geração é sob demanda.</remarks>
-    /// <response code="200">Feedback em texto simples.</response>
+    /// <remarks>Envia ao provedor apenas os agregados do recorte. O texto salvo fica disponível no GET do painel.</remarks>
+    /// <response code="200">Feedback salvo, com texto em formato simples e data de geração.</response>
     /// <response code="400">O recorte não possui respostas suficientes para a análise.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o recorte.</response>
     /// <response code="503">A geração de feedback está indisponível.</response>
     [HttpPost("painel/feedback")]
-    [ProducesResponseType(typeof(FeedbackProfessorResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(PainelProfessorFeedbackDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<FeedbackProfessorResponse>> GerarFeedbackPainel(
-        [FromServices] FeedbackProfessorClient client, CancellationToken ct)
+    public async Task<ActionResult<PainelProfessorFeedbackDto>> GerarFeedbackPainel(
+        [FromServices] FeedbackProfessorClient client, [FromServices] FeedbackProfessorService feedbackService,
+        CancellationToken ct)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
         var painel = await _professorService.ObterPainelAsync(professorId);
         if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte não tem respostas avaliadas." });
-        var texto = await client.GerarAsync(painel, ct);
-        if (texto is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
+        var salvo = await feedbackService.BuscarAsync(professorId, painel, ct);
+        if (salvo is not null) return Ok(salvo);
+        var gerado = await client.GerarAsync(painel, ct);
+        if (gerado is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
             new { mensagem = "Não foi possível gerar o feedback." });
-        return Ok(new FeedbackProfessorResponse(texto));
+        salvo = await feedbackService.SalvarAsync(professorId, painel, gerado.Texto, FeedbackProfessorClient.PromptVersao,
+            gerado.Provedor, gerado.Modelo, ct);
+        return salvo is null ? Forbid() : Ok(salvo);
     }
-
-    public sealed record FeedbackProfessorResponse(string Texto);
 
     /// <summary>
     /// Lista todos os ditados atribu�dos pelo professor logado

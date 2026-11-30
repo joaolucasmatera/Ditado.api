@@ -10,6 +10,9 @@ namespace Ditado.API.Llm;
 public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions<LlmOptions> options,
     Func<string, string?>? credenciais = null)
 {
+    public const string PromptVersao = "per23-visao-geral-v1";
+    public sealed record Resultado(string Texto, string? Provedor, string? Modelo);
+
     private const string Instrucao = """
         Escreva em português do Brasil uma análise pedagógica do recorte de ditados para o professor.
         Use os indicadores como dados, incluindo os nomes dos erros e as palavras do gabarito.
@@ -19,7 +22,7 @@ public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions
         Responda em até quatro parágrafos curtos em texto simples, sem Markdown.
         """;
 
-    public async Task<string?> GerarAsync(PainelProfessorDto painel, CancellationToken ct)
+    public async Task<Resultado?> GerarAsync(PainelProfessorDto painel, CancellationToken ct)
     {
         var config = options.Value;
         if (!config.Enabled || !config.RouterConfigurado) return null;
@@ -63,7 +66,12 @@ public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions
             var escolha = json.RootElement.GetProperty("choices")[0];
             if (!escolha.GetProperty("finish_reason").ValueEquals("stop")) return null;
             var texto = escolha.GetProperty("message").GetProperty("content").GetString()?.Trim();
-            return texto is { Length: > 0 and <= 4000 } ? texto : null;
+            if (texto is not { Length: > 0 and <= 4000 }) return null;
+            var provedor = LlmProviderClient.CabecalhoUnico(response, "x-free-llm-provider");
+            var modelo = LlmProviderClient.CabecalhoUnico(response, "x-free-llm-model");
+            return new(texto,
+                LlmProviderClient.IdentificadorValido(provedor, 80) ? provedor : null,
+                LlmProviderClient.IdentificadorValido(modelo, 200, modelo: true) ? modelo : null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or KeyNotFoundException

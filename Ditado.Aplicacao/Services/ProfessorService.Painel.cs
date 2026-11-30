@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Ditado.Aplicacao.DTOs.Professores;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
@@ -20,6 +22,21 @@ public partial class ProfessorService
 
     private const int AlunosPorPagina = 20;
     private const int PalavrasPorPagina = 10;
+
+    private IQueryable<Turma> TurmasPainel(int professorId) => TurmasDoProfessor(professorId).AsNoTracking();
+
+    private static string? IdentificarEscopoFeedback(IEnumerable<(int Id, int? EscolaId)> turmas)
+    {
+        var chaves = turmas.OrderBy(t => t.Id).Select(t => FormattableString.Invariant($"{t.Id}:{t.EscolaId}"));
+        var escopo = string.Join(",", chaves);
+        return escopo.Length == 0 ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(escopo)));
+    }
+
+    internal async Task<string?> ObterEscopoFeedbackAsync(int professorId, CancellationToken ct)
+    {
+        var turmas = await TurmasPainel(professorId).Select(t => new { t.Id, t.EscolaId }).ToListAsync(ct);
+        return IdentificarEscopoFeedback(turmas.Select(t => (t.Id, t.EscolaId)));
+    }
 
     private IQueryable<TentativaPainel> TentativasPainel(IQueryable<Turma> turmas, DateTime inicio, DateTime fim)
     {
@@ -68,10 +85,13 @@ public partial class ProfessorService
         var fim = DateTime.UtcNow.Date.AddDays(1);
         var inicio = fim.AddDays(-90);
         var painel = new PainelProfessorDto { PeriodoInicio = inicio, PeriodoFim = fim };
-        var turmas = TurmasDoProfessor(professorId).AsNoTracking();
-        var infoTurmas = await turmas.Select(t => new { t.Id, t.Nome, t.Serie }).OrderBy(t => t.Nome).ToListAsync();
+        var turmas = TurmasPainel(professorId);
+        var infoTurmas = await turmas.Select(t => new { t.Id, t.Nome, t.Serie, t.EscolaId }).OrderBy(t => t.Nome).ToListAsync();
         painel.TurmasAcompanhadas = infoTurmas.Count;
         if (infoTurmas.Count == 0) return painel;
+        painel.FeedbackEscopo = IdentificarEscopoFeedback(infoTurmas.Select(t => (t.Id, t.EscolaId)));
+        var escolas = infoTurmas.Select(t => t.EscolaId).Distinct().Take(2).ToList();
+        painel.FeedbackEscolaId = escolas.Count == 1 ? escolas[0] : null;
 
         var alunos = from t in turmas
                      from a in t.Alunos

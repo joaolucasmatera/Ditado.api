@@ -19,7 +19,12 @@ public sealed class PainelProfessorDto
     public int RespostasAguardandoClassificacao { get; set; }
     public List<PainelProfessorPalavraDto> Palavras { get; set; } = new();
     public bool TemMaisPalavras { get; set; }
+    public PainelProfessorFeedbackDto? Feedback { get; set; }
+    internal string? FeedbackEscopo { get; set; }
+    internal int? FeedbackEscolaId { get; set; }
 }
+
+public sealed record PainelProfessorFeedbackDto(string Texto, DateTime CriadoEm);
 
 public sealed record PainelProfessorAlunoDto(int AlunoId, int TurmaId, string Nome, string TurmaNome,
     decimal? AcertoMedio, DateTime? UltimoDitado);

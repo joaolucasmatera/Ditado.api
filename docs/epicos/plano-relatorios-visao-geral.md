@@ -2,9 +2,9 @@
 
 ## Recorte da primeira entrega
 
-Em 30/11/2026, a implementação dos passos 1 a 7 foi limitada à visão geral e a duas alterações de índice no MySQL. Nesta rodada, os testes focais cobrem os cálculos, o isolamento e a composição do protótipo. As metas de capacidade e os ensaios de carga abaixo permanecem como planejamento.
+Em 30/11/2026, a implementação dos passos 1 a 7 foi limitada à visão geral. A primeira alteração de schema acrescentou os dois índices de tentativas. A autorização posterior para a PER-23 permitiu uma migration separada para guardar o feedback. Os testes focais cobrem os cálculos, o isolamento e a composição do protótipo. As metas de capacidade e os ensaios de carga abaixo permanecem como planejamento.
 
-A primeira página inclui geração de feedback sob demanda e exportação do recorte visível pela impressão do navegador. A consulta de feedback salvo e a retenção dependem da persistência prevista na PER-23. As fichas estatísticas de turma e aluno seguem nas histórias próprias. O nome da turma na tabela abre os detalhes existentes da turma.
+A primeira página inclui geração de feedback sob demanda, reabertura do feedback salvo no mesmo recorte autorizado e exportação do recorte visível pela impressão do navegador. A retenção do feedback é de 60 dias por padrão. As fichas estatísticas de turma e aluno seguem nas histórias próprias. O nome da turma na tabela abre os detalhes existentes da turma.
 
 O [relatório de ciclo](../relatorio-ciclo-per98-relatorios-2026-11-30.md) registra a implementação e os resultados das verificações focais.
 

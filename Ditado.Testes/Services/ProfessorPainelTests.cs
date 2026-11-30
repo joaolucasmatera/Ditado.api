@@ -2,7 +2,11 @@ using Ditado.Aplicacao.Services;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Infra.Data;
+using Ditado.Testes.Infra;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Ditado.Testes.Services;
@@ -15,17 +19,8 @@ public sealed class ProfessorPainelTests : IDisposable
     public ProfessorPainelTests()
     {
         var options = new DbContextOptionsBuilder<DitadoDbContext>();
-        var mysql = Environment.GetEnvironmentVariable("DITADO_PER98_MYSQL_TEST_CONNECTION");
-        if (string.IsNullOrWhiteSpace(mysql))
+        if (!BancoRelatoriosFixture.ConfigurarMySqlDescartavel(options))
             options.UseInMemoryDatabase(Guid.NewGuid().ToString());
-        else
-        {
-            var conexao = new MySqlConnector.MySqlConnectionStringBuilder(mysql);
-            if (conexao.Server != "127.0.0.1" ||
-                !System.Text.RegularExpressions.Regex.IsMatch(conexao.Database, @"\Aditado_per98_[a-f0-9]{12}\z"))
-                throw new InvalidOperationException("O teste relacional exige um schema descartável PER-98 em loopback.");
-            options.UseMySql(mysql, new MySqlServerVersion(new Version(8, 0, 21)));
-        }
         _context = new DitadoDbContext(options.Options);
         if (_context.Database.IsRelational())
             _context.Database.Migrate();
@@ -136,6 +131,30 @@ public sealed class ProfessorPainelTests : IDisposable
             Assert.Equal(10, erro.RespostasAvaliadas);
         });
         Assert.Equal(1, painel.RespostasAguardandoClassificacao);
+        if (_context.Database.IsRelational())
+            await ConferirRetencaoEReaplicarIndices(professor.Id, aluno.Id, painel);
+    }
+
+    private async Task ConferirRetencaoEReaplicarIndices(int professorId, int alunoId,
+        Ditado.Aplicacao.DTOs.Professores.PainelProfessorDto painel)
+    {
+        var feedback = new FeedbackProfessorService(_context, _service, Options.Create(new FeedbackProfessorOptions()));
+        Assert.NotNull(await feedback.SalvarAsync(professorId, painel, "Revisar a escrita.", "fixture", "teste", "teste", default));
+        Assert.NotNull(await feedback.SalvarAsync(professorId, painel, "Exemplo antigo.", "fixture", null, null, default));
+        var antigo = await _context.FeedbacksProfessores.SingleAsync(f => f.Texto == "Exemplo antigo.");
+        antigo.CriadoEm = DateTime.UtcNow.AddDays(-61);
+        await _context.SaveChangesAsync();
+        await feedback.RemoverExpiradosAsync(default);
+        Assert.Equal("Revisar a escrita.", (await feedback.BuscarAsync(professorId, painel, default))?.Texto);
+        Assert.Single(await _context.FeedbacksProfessores.AsNoTracking().Where(f => f.ProfessorId == professorId).ToListAsync());
+
+        var migracao = _context.GetService<IMigrator>();
+        var tentativas = await _context.RespostaDitados.CountAsync(r => r.AlunoId == alunoId);
+        await migracao.MigrateAsync("20261125120000_AdicionarCategoriaPedagogicaAosAchados");
+        Assert.Equal(tentativas, await _context.RespostaDitados.CountAsync(r => r.AlunoId == alunoId));
+        await migracao.MigrateAsync();
+        Assert.Equal(tentativas, await _context.RespostaDitados.CountAsync(r => r.AlunoId == alunoId));
+        Assert.Empty(await _context.FeedbacksProfessores.AsNoTracking().ToListAsync());
     }
 
     [Fact]

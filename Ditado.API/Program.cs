@@ -23,6 +23,12 @@ builder.Services.PostConfigure<LlmOptions>(o =>
 });
 builder.Services.AddSingleton<LlmRouterDiagnostics>();
 builder.Services.AddScoped<Ditado.API.Llm.FeedbackProfessorClient>();
+builder.Services.AddOptions<FeedbackProfessorOptions>().BindConfiguration("FeedbackProfessor")
+    .Validate(options => options.RetencaoDias is >= 1 and <= 36500, "A retenção do feedback deve ser de 1 a 36500 dias.")
+    .ValidateOnStart();
+builder.Services.AddScoped<FeedbackProfessorService>();
+if (!builder.Environment.IsEnvironment("Testing"))
+    builder.Services.AddHostedService<Ditado.API.Llm.FeedbackProfessorRetentionWorker>();
 builder.Services.AddHttpClient("Llm")
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
     .RedactLoggedHeaders(_ => true);

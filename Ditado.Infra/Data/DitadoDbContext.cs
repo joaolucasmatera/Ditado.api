@@ -26,6 +26,7 @@ public class DitadoDbContext : DbContext
     public DbSet<VinculoEscolar> VinculosEscolares { get; set; }
     public DbSet<SessaoUsuario> SessoesUsuarios { get; set; }
     public DbSet<AuditoriaEvento> AuditoriaEventos { get; set; }
+    public DbSet<FeedbackProfessor> FeedbacksProfessores { get; set; }
     public DbSet<AplicacaoDitado> AplicacoesDitados { get; set; }
     public DbSet<ParticipacaoTurma> ParticipacoesTurmas { get; set; }
     public DbSet<ParticipacaoAplicacao> ParticipacoesAplicacoes { get; set; }
@@ -57,6 +58,7 @@ public class DitadoDbContext : DbContext
         modelBuilder.ApplyConfiguration(new VinculoEscolarConfiguration());
         modelBuilder.ApplyConfiguration(new SessaoUsuarioConfiguration());
         modelBuilder.ApplyConfiguration(new AuditoriaEventoConfiguration());
+        modelBuilder.ApplyConfiguration(new FeedbackProfessorConfiguration());
         modelBuilder.ApplyConfiguration(new AplicacaoDitadoConfiguration());
         modelBuilder.ApplyConfiguration(new ParticipacaoTurmaConfiguration());
         modelBuilder.ApplyConfiguration(new ParticipacaoAplicacaoConfiguration());

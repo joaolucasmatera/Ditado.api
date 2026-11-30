@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ditado.API.Llm;
+using Ditado.Aplicacao.DTOs.Professores;
 using Ditado.Aplicacao.Llm;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
@@ -9,6 +10,7 @@ using Ditado.Infra.Data;
 using Ditado.Testes.Infra;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -35,6 +37,31 @@ public sealed class FeedbackProfessorControllerTests(FeedbackProfessorFactory fa
         var retorno = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Revise a palavra com a turma.", retorno.GetProperty("texto").GetString());
         Assert.Equal(2, factory.Router.Chamadas);
+
+        var painel = Assert.IsType<PainelProfessorDto>(await GetAsync<PainelProfessorDto>("/api/Professores/painel"));
+        Assert.Equal("Revise a palavra com a turma.", painel.Feedback?.Texto);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsyncRaw(rota, new { })).StatusCode);
+        Assert.Equal(2, factory.Router.Chamadas);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DitadoDbContext>();
+        var salvo = await db.FeedbacksProfessores.SingleAsync(f => f.ProfessorId == professorId);
+        Assert.Equal(FeedbackProfessorClient.PromptVersao, salvo.PromptVersao);
+        Assert.Equal("fixture", salvo.Provedor);
+        Assert.Equal("modelo-teste", salvo.Modelo);
+
+        var turmaNova = new Turma { Nome = "Novo recorte", Serie = 5, AnoLetivo = 2026, ProfessorResponsavelId = professorId };
+        db.Add(turmaNova);
+        await db.SaveChangesAsync();
+        painel = Assert.IsType<PainelProfessorDto>(await GetAsync<PainelProfessorDto>("/api/Professores/painel"));
+        Assert.Equal(1, painel.RespostasAvaliadas);
+        Assert.Null(painel.Feedback);
+
+        db.Remove(turmaNova);
+        salvo.CriadoEm = DateTime.UtcNow.AddDays(-61);
+        await db.SaveChangesAsync();
+        painel = Assert.IsType<PainelProfessorDto>(await GetAsync<PainelProfessorDto>("/api/Professores/painel"));
+        Assert.Null(painel.Feedback);
 
         var (_, outroToken) = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
         AdicionarTokenAutorizacao(outroToken);
@@ -72,6 +99,11 @@ public sealed class FeedbackProfessorControllerTests(FeedbackProfessorFactory fa
 public sealed class FeedbackProfessorFactory : CustomWebApplicationFactory
 {
     internal FeedbackRouterFixture Router { get; } = new();
+
+    protected override void ConfigurarBanco(DbContextOptionsBuilder options)
+    {
+        if (!BancoRelatoriosFixture.ConfigurarMySqlDescartavel(options)) base.ConfigurarBanco(options);
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -117,12 +149,15 @@ internal sealed class FeedbackRouterFixture : HttpMessageHandler, IHttpClientFac
         Assert.Equal("janela", agregados.RootElement.GetProperty("PalavrasMaisErradas")[0].GetProperty("Palavra").GetString());
 
         if (Chamadas == 1) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-        return new HttpResponseMessage(HttpStatusCode.OK)
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new
             {
                 choices = new[] { new { finish_reason = "stop", message = new { content = "Revise a palavra com a turma." } } }
             })
         };
+        response.Headers.Add("x-free-llm-provider", "fixture");
+        response.Headers.Add("x-free-llm-model", "modelo-teste");
+        return response;
     }
 }
