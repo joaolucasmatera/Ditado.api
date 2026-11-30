@@ -191,6 +191,35 @@ public partial class ProfessorService
                 e.Catalogo is int id ? nomes[id] : ((TipoErro)e.Legado!.Value).ObterDescricao(),
                 e.Total, painel.RespostasAvaliadas))
             .OrderByDescending(e => e.Ocorrencias).ThenBy(e => e.Nome).ToList();
+
+        var categoriasTradicionais = from e in _context.RespostaSegmentoTiposErro.AsNoTracking()
+                                     where segmentos.Select(s => s.Id).Contains(e.RespostaSegmentoId) &&
+                                           e.CategoriaPedagogicaCodigo != null
+                                     select new
+                                     {
+                                         SegmentoId = e.RespostaSegmentoId,
+                                         Codigo = e.CategoriaPedagogicaCodigo!,
+                                         Nome = e.CategoriaPedagogicaNome ?? e.CategoriaPedagogicaCodigo!,
+                                         Familia = e.CategoriaPedagogicaFamilia
+                                     };
+        var categoriasIa = from c in _context.LlmAnalisesCandidatos.AsNoTracking()
+                           where c.Estado == LlmCandidatoEstado.Correspondente &&
+                                 tentativas.Contains(c.LlmAnaliseTarefa.RespostaSegmento.RespostaDitadoId) &&
+                                 c.CategoriaPedagogicaCodigo != null
+                           select new
+                           {
+                               SegmentoId = c.LlmAnaliseTarefa.RespostaSegmentoId,
+                               Codigo = c.CategoriaPedagogicaCodigo!,
+                               Nome = c.CategoriaPedagogicaNome ?? c.CategoriaPedagogicaCodigo!,
+                               Familia = c.CategoriaPedagogicaFamilia
+                           };
+        var categorias = await categoriasTradicionais.Concat(categoriasIa).Distinct()
+            .GroupBy(c => new { c.Codigo, c.Nome, c.Familia })
+            .Select(g => new { g.Key.Codigo, g.Key.Nome, g.Key.Familia, Total = g.Count() })
+            .ToListAsync();
+        painel.Categorias = categorias.Select(c => new PainelProfessorCategoriaDto(
+                c.Codigo, c.Nome, c.Familia, c.Total, painel.RespostasAvaliadas))
+            .OrderByDescending(c => c.Ocorrencias).ThenBy(c => c.Nome).ToList();
         painel.RespostasAguardandoClassificacao = await segmentos.CountAsync(s =>
             s.AnaliseLlm != null && (s.AnaliseLlm.Estado == LlmAnaliseEstado.Pendente ||
                 s.AnaliseLlm.Estado == LlmAnaliseEstado.Processando || s.AnaliseLlm.Estado == LlmAnaliseEstado.Revisao));

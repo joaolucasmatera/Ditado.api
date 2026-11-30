@@ -16,6 +16,7 @@ public sealed class PainelProfessorDto
     public List<PainelProfessorAlunoDto> Alunos { get; set; } = new();
     public bool TemMaisAlunos { get; set; }
     public List<PainelProfessorErroDto> Erros { get; set; } = new();
+    public List<PainelProfessorCategoriaDto> Categorias { get; set; } = new();
     public int RespostasAguardandoClassificacao { get; set; }
     public List<PainelProfessorPalavraDto> Palavras { get; set; } = new();
     public bool TemMaisPalavras { get; set; }
@@ -30,6 +31,8 @@ public sealed record PainelProfessorAlunoDto(int AlunoId, int TurmaId, string No
     decimal? AcertoMedio, DateTime? UltimoDitado);
 
 public sealed record PainelProfessorErroDto(string Nome, int Ocorrencias, int RespostasAvaliadas);
+
+public sealed record PainelProfessorCategoriaDto(string Codigo, string Nome, string? Familia, int Ocorrencias, int RespostasAvaliadas);
 
 public sealed record PainelProfessorPalavraDto(string Palavra, int Erros, int Avaliacoes)
 {
