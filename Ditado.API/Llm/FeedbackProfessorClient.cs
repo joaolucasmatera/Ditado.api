@@ -7,7 +7,8 @@ using Microsoft.Extensions.Options;
 
 namespace Ditado.API.Llm;
 
-public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions<LlmOptions> options)
+public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions<LlmOptions> options,
+    Func<string, string?>? credenciais = null)
 {
     private const string Instrucao = """
         Escreva em português do Brasil uma análise pedagógica do recorte de ditados para o professor.
@@ -22,7 +23,7 @@ public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions
     {
         var config = options.Value;
         if (!config.Enabled || !config.RouterConfigurado) return null;
-        var chave = Environment.GetEnvironmentVariable(LlmOptions.RouterCredential);
+        var chave = (credenciais ?? Environment.GetEnvironmentVariable)(LlmOptions.RouterCredential);
         if (string.IsNullOrWhiteSpace(chave) || chave.Any(char.IsWhiteSpace)) return null;
 
         var recorte = JsonSerializer.Serialize(new
@@ -34,18 +35,19 @@ public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions
         });
         if (recorte.Length > config.MaxInputCharacters) return null;
 
+        var payload = new Dictionary<string, object>
+        {
+            ["model"] = LlmOptions.RouterModel,
+            ["messages"] = new[]
+            {
+                new { role = "system", content = Instrucao },
+                new { role = "user", content = recorte }
+            }
+        };
+        if (config.MaxOutputTokens > 0) payload["max_tokens"] = config.MaxOutputTokens;
         using var request = new HttpRequestMessage(HttpMethod.Post, config.RouterUrl!.TrimEnd('/') + "/chat/completions")
         {
-            Content = JsonContent.Create(new
-            {
-                model = LlmOptions.RouterModel,
-                messages = new[]
-                {
-                    new { role = "system", content = Instrucao },
-                    new { role = "user", content = recorte }
-                },
-                max_tokens = config.MaxOutputTokens == 0 ? 768 : Math.Min(config.MaxOutputTokens, 768)
-            })
+            Content = JsonContent.Create(payload)
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", chave);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
