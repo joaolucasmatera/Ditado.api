@@ -29,4 +29,7 @@ public class CriarTurmaRequest
     public int? EscolaId { get; set; }
 
     public List<int> AlunosIds { get; set; } = new List<int>();
+
+    /// <summary>Coprofessores com vínculo ativo na escola da turma.</summary>
+    public List<int> CoprofessoresIds { get; set; } = [];
 }

@@ -461,6 +461,27 @@ namespace Ditado.Infra.Migrations
                     b.ToTable("LlmAnalisesCandidatos", (string)null);
                 });
 
+            modelBuilder.Entity("Ditado.Dominio.Entidades.FeedbackProfessor", b =>
+                {
+                    b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+                    b.Property<DateTime>("CriadoEm").HasColumnType("datetime(6)");
+                    b.Property<int?>("EscolaId").HasColumnType("int");
+                    b.Property<string>("Escopo").IsRequired().HasMaxLength(64).HasColumnType("varchar(64)");
+                    b.Property<string>("Modelo").HasMaxLength(200).HasColumnType("varchar(200)");
+                    b.Property<DateTime>("PeriodoFim").HasColumnType("datetime(6)");
+                    b.Property<DateTime>("PeriodoInicio").HasColumnType("datetime(6)");
+                    b.Property<int>("ProfessorId").HasColumnType("int");
+                    b.Property<string>("PromptVersao").IsRequired().HasMaxLength(80).HasColumnType("varchar(80)");
+                    b.Property<string>("Provedor").HasMaxLength(80).HasColumnType("varchar(80)");
+                    b.Property<string>("Texto").IsRequired().HasMaxLength(4000).HasColumnType("varchar(4000)");
+                    b.HasKey("Id");
+                    b.HasIndex("CriadoEm");
+                    b.HasIndex("EscolaId");
+                    b.HasIndex("ProfessorId", "Escopo", "PeriodoFim", "CriadoEm").HasDatabaseName("IX_FeedbacksProfessores_Recorte");
+                    b.ToTable("FeedbacksProfessores", (string)null);
+                });
+
             modelBuilder.Entity("Ditado.Dominio.Entidades.LlmAnaliseTarefa", b =>
                 {
                     b.Property<int>("Id")
@@ -785,7 +806,11 @@ namespace Ditado.Infra.Migrations
 
                     b.HasIndex("AlunoId", "DitadoId", "DataRealizacao");
 
+                    b.HasIndex("AplicacaoDitadoId", "DataRealizacao");
+
                     b.HasIndex("AplicacaoDitadoId", "AlunoId", "DataRealizacao");
+
+                    b.HasIndex("DitadoId", "AplicacaoDitadoId", "DataRealizacao");
 
                     b.ToTable("RespostasDitados", (string)null);
                 });
@@ -1082,6 +1107,15 @@ namespace Ditado.Infra.Migrations
                     b.ToTable("TurmaAluno");
                 });
 
+            modelBuilder.Entity("TurmaCoprofessor", b =>
+                {
+                    b.Property<int>("ProfessorId").HasColumnType("int");
+                    b.Property<int>("TurmaId").HasColumnType("int");
+                    b.HasKey("ProfessorId", "TurmaId");
+                    b.HasIndex("TurmaId");
+                    b.ToTable("TurmaCoprofessor");
+                });
+
             modelBuilder.Entity("Ditado.Dominio.Entidades.AplicacaoDitado", b =>
                 {
                     b.HasOne("Ditado.Dominio.Entidades.Ditado", "Ditado")
@@ -1201,6 +1235,20 @@ namespace Ditado.Infra.Migrations
                         .IsRequired();
 
                     b.Navigation("Autor");
+                });
+
+            modelBuilder.Entity("Ditado.Dominio.Entidades.FeedbackProfessor", b =>
+                {
+                    b.HasOne("Ditado.Dominio.Entidades.Escola", null)
+                        .WithMany()
+                        .HasForeignKey("EscolaId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Ditado.Dominio.Entidades.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("ProfessorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Ditado.Dominio.Entidades.LlmAnaliseCandidato", b =>
@@ -1482,6 +1530,14 @@ namespace Ditado.Infra.Migrations
                     b.Navigation("Escola");
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("TurmaCoprofessor", b =>
+                {
+                    b.HasOne("Ditado.Dominio.Entidades.Usuario", null).WithMany()
+                        .HasForeignKey("ProfessorId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("Ditado.Dominio.Entidades.Turma", null).WithMany()
+                        .HasForeignKey("TurmaId").OnDelete(DeleteBehavior.Cascade).IsRequired();
                 });
 
             modelBuilder.Entity("TurmaAluno", b =>

@@ -14,6 +14,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 {
     private readonly string _databaseName = $"ditado_test_{Guid.NewGuid():N}";
 
+    protected virtual void ConfigurarBanco(DbContextOptionsBuilder options) => options.UseInMemoryDatabase(_databaseName);
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -45,17 +47,15 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 services.Remove(descriptor);
 
             // Adiciona apenas InMemory
-            services.AddDbContext<DitadoDbContext>(options =>
-            {
-                options.UseInMemoryDatabase(_databaseName);
-            });
+            services.AddDbContext<DitadoDbContext>(ConfigurarBanco);
 
             // Cria banco e faz SEED do admin tempor�rio
             var serviceProvider = services.BuildServiceProvider();
             using var scope = serviceProvider.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<DitadoDbContext>();
             
-            context.Database.EnsureCreated();
+            if (context.Database.IsRelational()) context.Database.Migrate();
+            else context.Database.EnsureCreated();
             
             // Seed do usu�rio admin tempor�rio
             SeedAdminTemporario(context);

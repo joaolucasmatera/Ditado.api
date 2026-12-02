@@ -46,6 +46,12 @@ public class TurmaConfiguration : IEntityTypeConfiguration<Turma>
             .HasForeignKey(t => t.ProfessorResponsavelId)
             .OnDelete(DeleteBehavior.Restrict); // N�o permite deletar professor se tiver turma
 
+        builder.HasMany(t => t.Coprofessores).WithMany()
+            .UsingEntity<Dictionary<string, object>>(
+                "TurmaCoprofessor",
+                j => j.HasOne<Usuario>().WithMany().HasForeignKey("ProfessorId").OnDelete(DeleteBehavior.Cascade),
+                j => j.HasOne<Turma>().WithMany().HasForeignKey("TurmaId").OnDelete(DeleteBehavior.Cascade));
+
         // Relacionamento: Turma -> Alunos (N:N)
         builder.HasMany(t => t.Alunos)
             .WithMany(u => u.TurmasComoAluno)

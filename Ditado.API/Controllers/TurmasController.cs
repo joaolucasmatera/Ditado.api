@@ -36,7 +36,8 @@ public class TurmasController : ControllerBase
     ///        "semestre": "1� Semestre",
     ///        "descricao": "Turma da manh�",
     ///        "professorResponsavelId": 1,
-    ///        "alunosIds": [2, 3, 4]
+    ///        "alunosIds": [2, 3, 4],
+    ///        "coprofessoresIds": [7]
     ///     }
     /// </remarks>
     /// <param name="request">Dados da turma a ser criada</param>
@@ -197,6 +198,9 @@ public class TurmasController : ControllerBase
     /// - Nome, s�rie, ano letivo, semestre, descri��o
     /// - Professor respons�vel
     /// - Lista de alunos (substitui completamente a lista atual)
+    /// - coprofessoresIds substitui os coprofessores por docentes ativos da mesma escola.
+    ///   Omitir mantém os vínculos. Uma lista vazia remove os coprofessores.
+    /// - Coprofessores podem atualizar os alunos enviando apenas alunosIds.
     /// - Status ativo/inativo
     /// 
     /// Apenas Administradores e Professores podem atualizar turmas.
@@ -242,6 +246,10 @@ public class TurmasController : ControllerBase
                 return NotFound(new { mensagem = "Turma n�o encontrada." });
 
             return Ok(turma);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { mensagem = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -340,6 +348,10 @@ public class TurmasController : ControllerBase
 
 			return Ok(turma);
 		}
+		catch (UnauthorizedAccessException ex)
+		{
+			return StatusCode(StatusCodes.Status403Forbidden, new { mensagem = ex.Message });
+		}
 		catch (InvalidOperationException ex)
 		{
 			return BadRequest(new { mensagem = ex.Message });
@@ -390,6 +402,10 @@ public class TurmasController : ControllerBase
 				return NotFound(new { mensagem = "Turma n�o encontrada." });
 
 			return Ok(turma);
+		}
+		catch (UnauthorizedAccessException ex)
+		{
+			return StatusCode(StatusCodes.Status403Forbidden, new { mensagem = ex.Message });
 		}
 		catch (InvalidOperationException ex)
 		{

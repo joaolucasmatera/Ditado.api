@@ -47,5 +47,7 @@ public class RespostaDitadoConfiguration : IEntityTypeConfiguration<RespostaDita
         // �ndice para buscar tentativas de um aluno em um ditado
         builder.HasIndex(r => new { r.AlunoId, r.DitadoId, r.DataRealizacao });
         builder.HasIndex(r => new { r.AplicacaoDitadoId, r.AlunoId, r.DataRealizacao });
+        builder.HasIndex(r => new { r.AplicacaoDitadoId, r.DataRealizacao });
+        builder.HasIndex(r => new { r.DitadoId, r.AplicacaoDitadoId, r.DataRealizacao });
     }
 }

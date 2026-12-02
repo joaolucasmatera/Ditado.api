@@ -195,10 +195,10 @@ public sealed class LlmProviderClient(
         }
     }
 
-    private static string? CabecalhoUnico(HttpResponseMessage response, string nome) =>
+    internal static string? CabecalhoUnico(HttpResponseMessage response, string nome) =>
         response.Headers.TryGetValues(nome, out var values) && values.ToArray() is [var value] ? value : null;
 
-    private static bool IdentificadorValido(string? valor, int limite, bool modelo = false) =>
+    internal static bool IdentificadorValido(string? valor, int limite, bool modelo = false) =>
         valor is { Length: > 0 } && valor.Length <= limite &&
         valor.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or ':' or '.' or '_' or '-' || (modelo && c == '@'));
 

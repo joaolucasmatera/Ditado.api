@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.DTOs.Alunos;
 using Ditado.Aplicacao.DTOs.Marketplace;
 using Ditado.Aplicacao.DTOs.Professores;
+using Ditado.Aplicacao.DTOs.Turmas;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Infra.Data;
@@ -23,12 +25,48 @@ public sealed class ProfessorHistoricoControllerTests : TesteIntegracaoBase
     }
 
     [Fact]
+    public async Task CoprofessorVinculadoNaCriacaoPodeGerenciarAlunosDaTurma()
+    {
+        var responsavel = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        var coprofessor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        var outroProfessor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        var aluno = await CriarUsuarioSinteticoAsync(TipoUsuario.Aluno);
+        var escolaId = await GarantirEscolaEVinculoAsync(responsavel.Id);
+        await GarantirEscolaEVinculoAsync(coprofessor.Id);
+        await GarantirEscolaEVinculoAsync(outroProfessor.Id);
+        await GarantirEscolaEVinculoAsync(aluno.Id, PapelEscolar.Aluno);
+
+        AdicionarTokenAutorizacao(responsavel.Token);
+        var turma = await PostAsync<TurmaResponse>("/api/Turmas", new CriarTurmaRequest
+        {
+            Nome = "Turma com coprofessor", Serie = 5, AnoLetivo = 2026, EscolaId = escolaId,
+            ProfessorResponsavelId = responsavel.Id, CoprofessoresIds = [coprofessor.Id]
+        });
+        Assert.Equal(coprofessor.Id, Assert.Single(turma!.CoprofessoresIds));
+        var url = $"/api/Turmas/{turma.Id}";
+
+        AdicionarTokenAutorizacao(outroProfessor.Token);
+        using var negado = await Client.PutAsJsonAsync(url, new { alunosIds = new[] { aluno.Id } });
+        Assert.Equal(HttpStatusCode.Forbidden, negado.StatusCode);
+        using var motivo = JsonDocument.Parse(await negado.Content.ReadAsStringAsync());
+        Assert.Contains("Você não é professor desta turma", motivo.RootElement.GetProperty("mensagem").GetString());
+
+        AdicionarTokenAutorizacao(coprofessor.Token);
+        var atualizada = await PutAsync<TurmaResponse>(url, new { alunosIds = new[] { aluno.Id } });
+        Assert.Equal(aluno.Id, Assert.Single(atualizada!.Alunos).Id);
+        using var configuracao = await Client.PutAsJsonAsync(url, new { coprofessoresIds = Array.Empty<int>() });
+        Assert.Equal(HttpStatusCode.Forbidden, configuracao.StatusCode);
+    }
+
+    [Fact]
     public async Task ProfessorConsultaSomenteAsTentativasDaSuaTurma()
     {
         var professor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
         var aluno = await CriarUsuarioSinteticoAsync(TipoUsuario.Aluno);
         var professorExterno = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
+        var coprofessor = await CriarUsuarioSinteticoAsync(TipoUsuario.Professor);
         var escolaId = await GarantirEscolaEVinculoAsync(professor.Id);
+        await GarantirEscolaEVinculoAsync(coprofessor.Id);
         await GarantirEscolaEVinculoAsync(aluno.Id, PapelEscolar.Aluno);
 
         using var scope = _factory.Services.CreateScope();
@@ -129,6 +167,19 @@ public sealed class ProfessorHistoricoControllerTests : TesteIntegracaoBase
         Assert.All(resumo.ErrosPorPalavra, palavra => Assert.Equal(1, palavra.QuantidadeErros));
         Assert.Equal(1, resumo.LacunasIncorretasSemClassificacao);
         Assert.Equal(1, resumo.LacunasIncorretasAguardandoLlm);
+
+        var turmaAtualizada = await PutAsync<TurmaResponse>($"/api/Turmas/{turma.Id}",
+            new AtualizarTurmaRequest { CoprofessoresIds = [coprofessor.Id] });
+        Assert.Equal(coprofessor.Id, Assert.Single(turmaAtualizada!.CoprofessoresIds));
+        AdicionarTokenAutorizacao(coprofessor.Token);
+        var atribuicoes = await GetAsync<List<DitadoAtribuidoResumoDto>>("/api/Professores/meus-ditados-atribuidos");
+        Assert.Equal(turma.Id, Assert.Single(atribuicoes!).TurmaId);
+        var resultadoCompartilhado = await GetAsync<DitadoAtribuidoDetalheDto>(
+            $"/api/Professores/turmas/{turma.Id}/ditados/{ditado.Id}/resultados");
+        Assert.Equal(aluno.Id, Assert.Single(resultadoCompartilhado!.Alunos).AlunoId);
+        Assert.Equal(2, (await GetAsync<List<TentativaAlunoProfessorDto>>(url))!.Count);
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsyncRaw(
+            $"/api/Professores/turmas/{outraTurma.Id}/ditados/{ditado.Id}/resultados")).StatusCode);
 
         AdicionarTokenAutorizacao(professorExterno.Token);
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsyncRaw(url)).StatusCode);

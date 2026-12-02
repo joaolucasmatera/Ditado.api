@@ -1,4 +1,5 @@
 using Ditado.Aplicacao.DTOs.Professores;
+using Ditado.API.Llm;
 using Ditado.Aplicacao.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,10 +21,73 @@ public class ProfessoresController : ControllerBase
     }
 
     /// <summary>
+    /// Retorna o painel geral do professor no período observado dos últimos 90 dias.
+    /// </summary>
+    /// <remarks>
+    /// Acerto médio usa as lacunas das melhores tentativas do período, uma por aluno e atribuição.
+    /// Ditados realizados conta cada atribuição com pelo menos uma entrega. O ranking de palavras
+    /// usa todas as tentativas elegíveis. Todos os dados respeitam o escopo do professor autenticado.
+    /// O feedback salvo é incluído quando pertence ao mesmo recorte e continua dentro da retenção.
+    /// </remarks>
+    /// <param name="paginaAlunos">Página de alunos acompanhados, a partir de 1 (20 itens por página).</param>
+    /// <param name="paginaPalavras">Página de palavras com mais erros, a partir de 1 (10 itens por página).</param>
+    /// <param name="agrupamento">Agrupamento da evolução em UTC: dia, semana (padrão, em blocos de 7 dias a partir do início do recorte) ou mes (mês civil).</param>
+    /// <response code="200">Painel calculado com sucesso; quando não há dados, os contadores ficam em zero e a média é nula.</response>
+    /// <response code="400">Parâmetro de paginação ou agrupamento inválido.</response>
+    /// <response code="401">Não autenticado.</response>
+    /// <response code="403">Sem permissão para consultar o painel.</response>
+    [HttpGet("painel")]
+    [ProducesResponseType(typeof(PainelProfessorDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PainelProfessorDto>> ObterPainel(
+        [FromServices] FeedbackProfessorService feedbackService, CancellationToken ct,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaAlunos = 1,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1,
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("dia|semana|mes")] string agrupamento = "semana")
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var painel = await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras, agrupamento);
+        painel.Feedback = await feedbackService.BuscarAsync(professorId, painel, ct);
+        return Ok(painel);
+    }
+
+    /// <summary>Gera feedback pedagógico para a visão geral autorizada do professor.</summary>
+    /// <remarks>Envia ao provedor apenas os agregados do recorte. O texto salvo fica disponível no GET do painel.</remarks>
+    /// <response code="200">Feedback salvo, com texto, data de geração e identificação do provedor/modelo de IA quando disponível.</response>
+    /// <response code="400">O recorte não possui respostas suficientes para a análise.</response>
+    /// <response code="401">Não autenticado.</response>
+    /// <response code="403">Sem permissão para consultar o recorte.</response>
+    /// <response code="503">A geração de feedback está indisponível.</response>
+    [HttpPost("painel/feedback")]
+    [ProducesResponseType(typeof(PainelProfessorFeedbackDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PainelProfessorFeedbackDto>> GerarFeedbackPainel(
+        [FromServices] FeedbackProfessorClient client, [FromServices] FeedbackProfessorService feedbackService,
+        CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var painel = await _professorService.ObterPainelAsync(professorId);
+        if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte não tem respostas avaliadas." });
+        var salvo = await feedbackService.BuscarAsync(professorId, painel, ct);
+        if (salvo is not null) return Ok(salvo);
+        var gerado = await client.GerarAsync(painel, ct);
+        if (gerado is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
+            new { mensagem = "Não foi possível gerar o feedback." });
+        salvo = await feedbackService.SalvarAsync(professorId, painel, gerado.Texto, FeedbackProfessorClient.PromptVersao,
+            gerado.Provedor, gerado.Modelo, ct);
+        return salvo is null ? Forbid() : Ok(salvo);
+    }
+
+    /// <summary>
     /// Lista todos os ditados atribu�dos pelo professor logado
     /// </summary>
     /// <remarks>
-    /// Retorna uma lista de todos os ditados que o professor logado atribuiu a suas turmas.
+    /// Retorna os ditados atribuídos às turmas em que o professor é responsável ou coprofessor.
     /// 
     /// **Ordena��o:** Data limite ASC (vencidos primeiro)
     /// 
@@ -192,14 +256,14 @@ public class ProfessoresController : ControllerBase
     /// Lista o histórico de tentativas de um aluno em um ditado atribuído à turma.
     /// </summary>
     /// <remarks>
-    /// O professor responsável com vínculo na escola consulta as tentativas em ordem da mais recente para a
+    /// O professor responsável ou coprofessor com vínculo na escola consulta as tentativas em ordem da mais recente para a
     /// mais antiga. Cada item traz a data e o resultado com nota, lacunas e classificações por origem.
     /// Cada achado traz categoriaPedagogica (codigo, nome e familia) preservada no histórico, ou nula
     /// quando ausente. Exemplo de categoria: {"codigo":"HIBRIDO_ACENTUACAO","nome":"Acentuação","familia":"Híbrida"}.
     /// Quando registrado, cada achado LLM inclui modeloLlm, o identificador efetivo da classificacao.
     /// Exemplo de item: {"dataRealizacao":"2026-11-23T14:30:00Z","resultado":{"respostaDitadoId":12,"nota":80,"totalLacunas":5,"acertos":4,"erros":1}}.
     /// </remarks>
-    /// <param name="turmaId">ID da turma do professor responsável.</param>
+    /// <param name="turmaId">ID da turma em que o docente é responsável ou coprofessor.</param>
     /// <param name="ditadoId">ID do ditado atribuído à turma.</param>
     /// <param name="alunoId">ID do aluno vinculado à atribuição.</param>
     /// <response code="200">Histórico do aluno no ditado da turma.</response>
