@@ -17,5 +17,6 @@ public class Turma
     public Escola? Escola { get; set; }
     
     public ICollection<Usuario> Alunos { get; set; } = new List<Usuario>();
+    public ICollection<Usuario> Coprofessores { get; set; } = [];
     public ICollection<TurmaDitado> TurmaDitados { get; set; } = new List<TurmaDitado>(); // ADICIONADO
 }

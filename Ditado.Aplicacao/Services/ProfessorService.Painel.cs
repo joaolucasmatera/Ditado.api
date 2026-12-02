@@ -80,7 +80,8 @@ public partial class ProfessorService
     private static decimal? PercentualPainel(long acertos, long respostas) =>
         respostas == 0 ? null : Math.Round(100m * acertos / respostas, 2);
 
-    public async Task<PainelProfessorDto> ObterPainelAsync(int professorId, int paginaAlunos = 1, int paginaPalavras = 1)
+    public async Task<PainelProfessorDto> ObterPainelAsync(int professorId, int paginaAlunos = 1, int paginaPalavras = 1,
+        string agrupamento = "semana")
     {
         var fim = DateTime.UtcNow.Date.AddDays(1);
         var inicio = fim.AddDays(-90);
@@ -121,10 +122,15 @@ public partial class ProfessorService
         painel.Acertos = porDia.Sum(d => (long)d.Acertos);
         painel.AcertoMedio = PercentualPainel(painel.Acertos, painel.RespostasAvaliadas);
         painel.DitadosRealizados = realizados.Values.Sum();
-        painel.Evolucao = porDia.GroupBy(d => (d.Dia - inicio).Days / 7).OrderBy(g => g.Key)
+        painel.Evolucao = porDia.GroupBy(d => agrupamento switch
+            {
+                "dia" => DateTime.SpecifyKind(d.Dia, DateTimeKind.Utc),
+                "mes" => new DateTime(d.Dia.Year, d.Dia.Month, 1, 0, 0, 0, DateTimeKind.Utc),
+                _ => inicio.AddDays((d.Dia - inicio).Days / 7 * 7)
+            }).OrderBy(g => g.Key)
             .Select(g => new PainelProfessorEvolucaoDto
             {
-                Periodo = inicio.AddDays(g.Key * 7),
+                Periodo = g.Key,
                 RespostasAvaliadas = g.Sum(d => d.Total),
                 AcertoMedio = PercentualPainel(g.Sum(d => (long)d.Acertos), g.Sum(d => (long)d.Total))!.Value
             }).ToList();

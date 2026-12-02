@@ -103,9 +103,12 @@ public sealed class ProfessorPainelTests : IDisposable
             }
             _context.RespostaDitados.Add(tentativa);
         }
-        AdicionarTentativa(ditado, 2, 2, agora.AddDays(-1));
+        var primeiroDia = agora.Date.AddDays(-89);
+        if (primeiroDia.AddDays(1).Month != primeiroDia.Month)
+            primeiroDia = primeiroDia.AddDays(1);
+        AdicionarTentativa(ditado, 2, 2, primeiroDia);
         AdicionarTentativa(ditado, 0, 2, agora.AddDays(-2));
-        AdicionarTentativa(segundo, 4, 8, agora.AddDays(-1));
+        AdicionarTentativa(segundo, 4, 8, primeiroDia.AddDays(1));
         AdicionarTentativa(segundo, 8, 8, agora.AddDays(-100));
         await _context.SaveChangesAsync();
 
@@ -117,7 +120,26 @@ public sealed class ProfessorPainelTests : IDisposable
         Assert.Equal(2, painel.DitadosRealizados);
         Assert.Equal(10, painel.RespostasAvaliadas);
         Assert.Equal(60m, painel.AcertoMedio);
-        Assert.Single(painel.Evolucao);
+        Assert.Equal(60m, Assert.Single(painel.Evolucao).AcertoMedio);
+        var diario = await _service.ObterPainelAsync(professor.Id, agrupamento: "dia");
+        Assert.Collection(diario.Evolucao,
+            ponto =>
+            {
+                Assert.Equal(primeiroDia, ponto.Periodo);
+                Assert.Equal(100m, ponto.AcertoMedio);
+                Assert.Equal(2, ponto.RespostasAvaliadas);
+            },
+            ponto =>
+            {
+                Assert.Equal(primeiroDia.AddDays(1), ponto.Periodo);
+                Assert.Equal(50m, ponto.AcertoMedio);
+                Assert.Equal(8, ponto.RespostasAvaliadas);
+            });
+        var mensal = await _service.ObterPainelAsync(professor.Id, agrupamento: "mes");
+        var mes = Assert.Single(mensal.Evolucao);
+        Assert.Equal(primeiroDia.AddDays(1 - primeiroDia.Day), mes.Periodo);
+        Assert.Equal(60m, mes.AcertoMedio);
+        Assert.Equal(10, mes.RespostasAvaliadas);
         Assert.Equal(2, resumo.DitadosRealizados);
         Assert.Equal(60m, resumo.AcertoMedio);
         Assert.Equal(60m, Assert.Single(painel.Alunos).AcertoMedio);

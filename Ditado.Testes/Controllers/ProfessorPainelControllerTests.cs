@@ -20,12 +20,16 @@ public sealed class ProfessorPainelControllerTests(CustomWebApplicationFactory f
         Assert.Null(painel.AcertoMedio);
         Assert.Equal(0, painel.RespostasAvaliadas);
         Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?paginaAlunos=0")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?agrupamento=hora")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw(rota + "?agrupamento=dia")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw(rota + "?agrupamento=mes")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsyncRaw(rota + "/feedback", new { })).StatusCode);
 
         using var swagger = JsonDocument.Parse(await Client.GetStringAsync("/swagger/v1/swagger.json"));
         var caminhos = swagger.RootElement.GetProperty("paths");
         var get = caminhos.GetProperty(rota).GetProperty("get");
         Assert.Contains(get.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "paginaPalavras");
+        Assert.Contains(get.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "agrupamento");
         Assert.True(caminhos.GetProperty(rota + "/feedback").GetProperty("post").GetProperty("responses").TryGetProperty("503", out _));
     }
 }

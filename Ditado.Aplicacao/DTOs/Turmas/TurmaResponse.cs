@@ -14,6 +14,7 @@ public class TurmaResponse
     public DateTime DataCriacao { get; set; }
 
     public int ProfessorResponsavelId { get; set; }
+    public List<int> CoprofessoresIds { get; set; } = [];
     public string ProfessorResponsavelNome { get; set; } = string.Empty;
 
     public int TotalAlunos { get; set; }

@@ -18,10 +18,13 @@ public partial class ProfessorService
     }
 
     private IQueryable<Turma> TurmasDoProfessor(int professorId) =>
-        _context.Turmas.Where(t => t.ProfessorResponsavelId == professorId && t.ProfessorResponsavel.Ativo &&
-            (t.EscolaId == null || (t.Escola!.Ativa && t.ProfessorResponsavel.VinculosEscolares.Any(v =>
-                v.EscolaId == t.EscolaId && v.Ativo &&
-                (v.Papel == PapelEscolar.Professor || v.Papel == PapelEscolar.Administrador)))));
+        _context.Turmas.Where(t =>
+            (t.ProfessorResponsavelId == professorId && t.ProfessorResponsavel.Ativo && t.EscolaId == null) ||
+            (t.EscolaId != null && t.Escola!.Ativa &&
+             (t.ProfessorResponsavelId == professorId || t.Coprofessores.Any(p => p.Id == professorId)) &&
+             _context.VinculosEscolares.Any(v => v.UsuarioId == professorId && v.Usuario.Ativo &&
+                 v.EscolaId == t.EscolaId && v.Ativo &&
+                 (v.Papel == PapelEscolar.Professor || v.Papel == PapelEscolar.Administrador))));
 
     private IQueryable<RespostaDitado> TentativasDaTurma(int turmaId, int ditadoId, int? escolaId) =>
         _context.RespostaDitados.Where(r => r.DitadoId == ditadoId && r.Aluno.Tipo == TipoUsuario.Aluno &&
@@ -64,13 +67,7 @@ public partial class ProfessorService
         var agora = DateTime.UtcNow;
 
         // Buscar turmas do professor
-        var turmasIds = await _context.Turmas
-            .Where(t => t.ProfessorResponsavelId == professorId)
-            .Select(t => t.Id)
-            .ToListAsync();
-
-        if (!turmasIds.Any())
-            return new List<DitadoAtribuidoResumoDto>();
+        var turmasIds = TurmasDoProfessor(professorId).Select(t => t.Id);
 
         // Buscar atribui��es de ditados
         var atribuicoes = await _context.TurmaDitados
@@ -91,9 +88,8 @@ public partial class ProfessorService
                 .CountAsync();
 
             // O relatório principal usa o melhor resultado de cada aluno.
-            var primeiraTentativaPorAluno = await _context.RespostaDitados
-                .Where(r => r.DitadoId == atribuicao.DitadoId)
-                .Where(r => r.Aluno.TurmasComoAluno.Any(t => t.Id == atribuicao.TurmaId))
+            var primeiraTentativaPorAluno = await TentativasDaTurma(
+                    atribuicao.TurmaId, atribuicao.DitadoId, atribuicao.Turma.EscolaId)
                 .GroupBy(r => r.AlunoId)
                 .Select(g => g.OrderByDescending(r => r.Nota).ThenBy(r => r.DataRealizacao).First())
                 .ToListAsync();
@@ -132,7 +128,7 @@ public partial class ProfessorService
         // Adaptador de transição: aplicações novas são lidas junto do legado,
         // sem duplicar gravações nem perder atribuições recém-criadas.
         var aplicacoes = await _context.AplicacoesDitados
-            .Where(a => a.Turma.ProfessorResponsavelId == professorId && a.Ativa)
+            .Where(a => turmasIds.Contains(a.TurmaId) && a.EscolaId == a.Turma.EscolaId && a.Ativa)
             .Include(a => a.Turma)
             .Include(a => a.Ditado)
             .ThenInclude(d => d.DitadoCategorias)

@@ -1107,6 +1107,15 @@ namespace Ditado.Infra.Migrations
                     b.ToTable("TurmaAluno");
                 });
 
+            modelBuilder.Entity("TurmaCoprofessor", b =>
+                {
+                    b.Property<int>("ProfessorId").HasColumnType("int");
+                    b.Property<int>("TurmaId").HasColumnType("int");
+                    b.HasKey("ProfessorId", "TurmaId");
+                    b.HasIndex("TurmaId");
+                    b.ToTable("TurmaCoprofessor");
+                });
+
             modelBuilder.Entity("Ditado.Dominio.Entidades.AplicacaoDitado", b =>
                 {
                     b.HasOne("Ditado.Dominio.Entidades.Ditado", "Ditado")
@@ -1521,6 +1530,14 @@ namespace Ditado.Infra.Migrations
                     b.Navigation("Escola");
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("TurmaCoprofessor", b =>
+                {
+                    b.HasOne("Ditado.Dominio.Entidades.Usuario", null).WithMany()
+                        .HasForeignKey("ProfessorId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("Ditado.Dominio.Entidades.Turma", null).WithMany()
+                        .HasForeignKey("TurmaId").OnDelete(DeleteBehavior.Cascade).IsRequired();
                 });
 
             modelBuilder.Entity("TurmaAluno", b =>

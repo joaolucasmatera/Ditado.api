@@ -31,7 +31,9 @@ public class ProfessoresController : ControllerBase
     /// </remarks>
     /// <param name="paginaAlunos">Página de alunos acompanhados, a partir de 1 (20 itens por página).</param>
     /// <param name="paginaPalavras">Página de palavras com mais erros, a partir de 1 (10 itens por página).</param>
+    /// <param name="agrupamento">Agrupamento da evolução em UTC: dia, semana (padrão, em blocos de 7 dias a partir do início do recorte) ou mes (mês civil).</param>
     /// <response code="200">Painel calculado com sucesso; quando não há dados, os contadores ficam em zero e a média é nula.</response>
+    /// <response code="400">Parâmetro de paginação ou agrupamento inválido.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o painel.</response>
     [HttpGet("painel")]
@@ -42,10 +44,11 @@ public class ProfessoresController : ControllerBase
     public async Task<ActionResult<PainelProfessorDto>> ObterPainel(
         [FromServices] FeedbackProfessorService feedbackService, CancellationToken ct,
         [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaAlunos = 1,
-        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1)
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1,
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("dia|semana|mes")] string agrupamento = "semana")
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
-        var painel = await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras);
+        var painel = await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras, agrupamento);
         painel.Feedback = await feedbackService.BuscarAsync(professorId, painel, ct);
         return Ok(painel);
     }
@@ -84,7 +87,7 @@ public class ProfessoresController : ControllerBase
     /// Lista todos os ditados atribu�dos pelo professor logado
     /// </summary>
     /// <remarks>
-    /// Retorna uma lista de todos os ditados que o professor logado atribuiu a suas turmas.
+    /// Retorna os ditados atribuídos às turmas em que o professor é responsável ou coprofessor.
     /// 
     /// **Ordena��o:** Data limite ASC (vencidos primeiro)
     /// 
@@ -253,14 +256,14 @@ public class ProfessoresController : ControllerBase
     /// Lista o histórico de tentativas de um aluno em um ditado atribuído à turma.
     /// </summary>
     /// <remarks>
-    /// O professor responsável com vínculo na escola consulta as tentativas em ordem da mais recente para a
+    /// O professor responsável ou coprofessor com vínculo na escola consulta as tentativas em ordem da mais recente para a
     /// mais antiga. Cada item traz a data e o resultado com nota, lacunas e classificações por origem.
     /// Cada achado traz categoriaPedagogica (codigo, nome e familia) preservada no histórico, ou nula
     /// quando ausente. Exemplo de categoria: {"codigo":"HIBRIDO_ACENTUACAO","nome":"Acentuação","familia":"Híbrida"}.
     /// Quando registrado, cada achado LLM inclui modeloLlm, o identificador efetivo da classificacao.
     /// Exemplo de item: {"dataRealizacao":"2026-11-23T14:30:00Z","resultado":{"respostaDitadoId":12,"nota":80,"totalLacunas":5,"acertos":4,"erros":1}}.
     /// </remarks>
-    /// <param name="turmaId">ID da turma do professor responsável.</param>
+    /// <param name="turmaId">ID da turma em que o docente é responsável ou coprofessor.</param>
     /// <param name="ditadoId">ID do ditado atribuído à turma.</param>
     /// <param name="alunoId">ID do aluno vinculado à atribuição.</param>
     /// <response code="200">Histórico do aluno no ditado da turma.</response>

@@ -88,6 +88,7 @@ public class TurmaService
 			Descricao = request.Descricao,
 			ProfessorResponsavelId = request.ProfessorResponsavelId,
 			Alunos = alunos,
+			Coprofessores = await ValidarCoprofessoresAsync(request.CoprofessoresIds, professor.Id, escola.Id),
 			Ativo = true,
 			DataCriacao = DateTime.UtcNow
 		};
@@ -147,7 +148,10 @@ public class TurmaService
 		var query = _context.Turmas
 			.Include(t => t.ProfessorResponsavel)
 			.Include(t => t.Alunos)
-			.Where(t => t.ProfessorResponsavelId == professorId && t.Ativo);
+			.Where(t => t.Ativo && (t.ProfessorResponsavelId == professorId ||
+				t.Coprofessores.Any(p => p.Id == professorId && p.Ativo && p.VinculosEscolares.Any(v =>
+					v.EscolaId == t.EscolaId && v.Ativo && v.Escola.Ativa &&
+					(v.Papel == PapelEscolar.Professor || v.Papel == PapelEscolar.Administrador)))));
 		query = AplicarEscopo(query, atorId, tipoAtor);
 		var turmas = await query.OrderBy(t => t.Serie).ThenBy(t => t.Nome).ToListAsync();
 
@@ -195,7 +199,14 @@ public class TurmaService
 		if (turma == null)
 			return null;
 		if (atorId.HasValue && tipoAtor == TipoUsuario.Professor && turma.ProfessorResponsavelId != atorId.Value)
-			throw new InvalidOperationException("Professor só pode alterar as próprias turmas.");
+		{
+			var apenasAlunos = request.AlunosIds != null && request.Nome == null && request.Serie == null &&
+				request.AnoLetivo == null && request.Semestre == null && request.Descricao == null &&
+				request.ProfessorResponsavelId == null && request.Ativo == null && request.CoprofessoresIds == null;
+			if (!apenasAlunos)
+				throw new UnauthorizedAccessException("Apenas o professor responsável ou a administração podem editar as configurações da turma.");
+			await AutorizarGestaoAlunosAsync(turma, atorId.Value, TipoUsuario.Professor);
+		}
 
 		if (!string.IsNullOrWhiteSpace(request.Nome))
 			turma.Nome = request.Nome;
@@ -230,7 +241,7 @@ public class TurmaService
 				.ToListAsync();
 
 			if (novosAlunos.Count != request.AlunosIds.Count)
-				throw new InvalidOperationException("Um ou mais alunos s�o inv�lidos.");
+				throw new InvalidOperationException("Um ou mais alunos são inválidos.");
 			if (turma.EscolaId.HasValue && await _context.VinculosEscolares.AnyAsync(v => request.AlunosIds.Contains(v.UsuarioId) && v.Ativo && v.Escola.Ativa && v.EscolaId != turma.EscolaId.Value))
 				throw new InvalidOperationException("Um ou mais alunos pertencem a outra escola.");
 
@@ -244,6 +255,16 @@ public class TurmaService
 
 		if (request.Ativo.HasValue)
 			turma.Ativo = request.Ativo.Value;
+
+		if (request.CoprofessoresIds is { } coprofessoresIds)
+		{
+			var coprofessores = await ValidarCoprofessoresAsync(coprofessoresIds, turma.ProfessorResponsavelId, turma.EscolaId);
+
+			await _context.Entry(turma).Collection(t => t.Coprofessores).LoadAsync();
+			turma.Coprofessores.Clear();
+			foreach (var coprofessor in coprofessores)
+				turma.Coprofessores.Add(coprofessor);
+		}
 
 		await _context.SaveChangesAsync();
 		if (transacao != null)
@@ -287,8 +308,8 @@ public class TurmaService
 
 		if (turma == null)
 			return null;
-		if (atorId.HasValue && tipoAtor.HasValue && !await PodeOperarTurmaAsync(turmaId, atorId.Value, tipoAtor.Value))
-			throw new InvalidOperationException("Turma fora do escopo escolar do operador.");
+		if (atorId.HasValue && tipoAtor.HasValue)
+			await AutorizarGestaoAlunosAsync(turma, atorId.Value, tipoAtor.Value);
 
 		// Verificar se aluno existe e � realmente um aluno
 		var aluno = await _context.Usuarios.FindAsync(alunoId);
@@ -296,6 +317,10 @@ public class TurmaService
 			throw new InvalidOperationException("Aluno n�o encontrado ou ID n�o corresponde a um aluno.");
 
 		// Verificar se j� est� na turma
+		if (turma.EscolaId.HasValue && await _context.VinculosEscolares.AnyAsync(v =>
+			v.UsuarioId == alunoId && v.Ativo && v.Escola.Ativa && v.EscolaId != turma.EscolaId.Value))
+			throw new InvalidOperationException("O aluno pertence a outra escola.");
+
 		if (turma.Alunos.Any(a => a.Id == alunoId))
 			throw new InvalidOperationException("Aluno j� est� matriculado nesta turma.");
 
@@ -320,8 +345,8 @@ public class TurmaService
 
 		if (turma == null)
 			return null;
-		if (atorId.HasValue && tipoAtor.HasValue && !await PodeOperarTurmaAsync(turmaId, atorId.Value, tipoAtor.Value))
-			throw new InvalidOperationException("Turma fora do escopo escolar do operador.");
+		if (atorId.HasValue && tipoAtor.HasValue)
+			await AutorizarGestaoAlunosAsync(turma, atorId.Value, tipoAtor.Value);
 
 		// Verificar se aluno est� na turma
 		var aluno = turma.Alunos.FirstOrDefault(a => a.Id == alunoId);
@@ -382,10 +407,30 @@ public class TurmaService
 		}
 	}
 
-	private async Task<bool> PodeOperarTurmaAsync(int turmaId, int atorId, TipoUsuario tipoAtor)
+	private async Task<List<Usuario>> ValidarCoprofessoresAsync(IReadOnlyCollection<int> selecionados, int responsavelId, int? escolaId)
 	{
-		var query = _context.Turmas.Where(t => t.Id == turmaId && (tipoAtor != TipoUsuario.Professor || t.ProfessorResponsavelId == atorId));
-		return await AplicarEscopo(query, atorId, tipoAtor).AnyAsync();
+		var ids = selecionados.Where(id => id != responsavelId).Distinct().ToList();
+		if (ids.Count == 0) return [];
+		var professores = await _context.Usuarios.Where(u => ids.Contains(u.Id) && u.Ativo &&
+			(u.Tipo == TipoUsuario.Professor || u.Tipo == TipoUsuario.Administrador) &&
+			escolaId != null && u.VinculosEscolares.Any(v =>
+				v.EscolaId == escolaId && v.Ativo && v.Escola.Ativa &&
+				(v.Papel == PapelEscolar.Professor || v.Papel == PapelEscolar.Administrador))).ToListAsync();
+		if (professores.Count != ids.Count)
+			throw new InvalidOperationException("Selecione apenas professores com vínculo ativo na escola da turma.");
+		return professores;
+	}
+
+	private async Task AutorizarGestaoAlunosAsync(Turma turma, int atorId, TipoUsuario tipoAtor)
+	{
+		var query = _context.Turmas.Where(t => t.Id == turma.Id);
+		if (!await AplicarEscopo(query, atorId, tipoAtor).AnyAsync())
+			throw new UnauthorizedAccessException("Você não tem acesso a esta turma.");
+		if (tipoAtor == TipoUsuario.Professor && turma.ProfessorResponsavelId != atorId &&
+			!await query.AnyAsync(t => t.Coprofessores.Any(p => p.Id == atorId && p.Ativo &&
+				p.VinculosEscolares.Any(v => v.EscolaId == t.EscolaId && v.Ativo &&
+					(v.Papel == PapelEscolar.Professor || v.Papel == PapelEscolar.Administrador)))))
+			throw new UnauthorizedAccessException("Você não é professor desta turma. Peça ao professor responsável para incluir você como coprofessor em Turmas → Editar turma.");
 	}
 
 	public async Task<bool> AtribuirDitadoAsync(int turmaId, AtribuirDitadoRequest request, int usuarioLogadoId, TipoUsuario tipoUsuarioLogado)
@@ -514,6 +559,8 @@ public class TurmaService
 			Ativo = turma.Ativo,
 			DataCriacao = turma.DataCriacao,
 			ProfessorResponsavelId = turma.ProfessorResponsavelId,
+			CoprofessoresIds = await _context.Entry(turma).Collection(t => t.Coprofessores)
+				.Query().Select(u => u.Id).ToListAsync(),
 			ProfessorResponsavelNome = turma.ProfessorResponsavel?.Nome ?? "N/A",
 			TotalAlunos = turma.Alunos.Count,
 			Alunos = turma.Alunos.Select(a => new UsuarioResponse
