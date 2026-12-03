@@ -21,6 +21,7 @@ public sealed class LlmAnaliseTarefaConfiguration : IEntityTypeConfiguration<Llm
         builder.HasOne(x => x.RespostaSegmento).WithOne(x => x.AnaliseLlm).HasForeignKey<LlmAnaliseTarefa>(x => x.RespostaSegmentoId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(x => new { x.Estado, x.CriadaEm });
+        builder.HasIndex(x => new { x.Estado, x.ProximaTentativaEm });
         builder.HasIndex(x => x.RespostaSegmentoId).IsUnique();
         builder.HasMany(x => x.TentativasProvedor).WithOne().HasForeignKey(x => x.LlmAnaliseTarefaId)
             .OnDelete(DeleteBehavior.Cascade);

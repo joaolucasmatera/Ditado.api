@@ -9,6 +9,7 @@ public class RespostaDitado
     public int? EscolaId { get; set; }
     public DateTime DataRealizacao { get; set; } = DateTime.UtcNow;
     public decimal Nota { get; set; }
+    public string? FeedbackPedagogicoTentativa { get; set; }
     
     public Ditado Ditado { get; set; } = null!;
     public Usuario Aluno { get; set; } = null!;

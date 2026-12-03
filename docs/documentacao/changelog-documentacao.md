@@ -1,5 +1,11 @@
 # Changelog da documentação
 
+## 03/12/2026 — Retentativas da correção por IA
+
+- QA independente confirmou os 60 testes focais. O ambiente compartilhado e a migration aplicada em MySQL ficaram fora dessa rodada.
+
+- Atualizados o contrato da PER-69, a PG2, o referencial e o relatório vivo. A branch do backend passou a reagendar falhas recuperáveis no worker existente, com horário e índice no MySQL. A fonte é a implementação e os 60 testes focais, incluindo recuperação após 401, agendamento após 429 e esgotamento. Publicação, migração no ambiente compartilhado e reprocessamento administrativo pelo ID seguem pendentes. [Política e evidências](../epicos/per69-piloto-free-llm-router.md#retentativas-automáticas-da-análise)
+
 ## 29/11/2026 — Cobertura dos erros selecionados (PER-96)
 
 - Especificação PG2 e referencial atualizados com visibilidade igual ou mais ampla, cobertura da escola e de todas as turmas alvo, e revalidação na atribuição. [Relatório de ciclo](../relatorio-ciclo-per96-2026-11-29.md)

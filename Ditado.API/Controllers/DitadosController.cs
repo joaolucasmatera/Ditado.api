@@ -258,6 +258,7 @@ public class DitadosController : ControllerBase
 	/// <remarks>
 	/// A submissão registra todas as lacunas apresentadas, inclusive as omitidas.
 	/// O aluno recebe o identificador do ditado, nota, gabarito, a própria escrita e dicas disponíveis por lacuna.
+	/// errosIdentificados lista os nomes dos erros confirmados que já estão disponíveis.
 	/// Quando houver dicas em preparação, a tentativa pode ser consultada em GET /api/Alunos/tentativas/{tentativaId}/resultado.
 	/// Etapas da correção:
 	/// 1. Recebe as respostas do aluno (apenas para os segmentos tipo "Lacuna")

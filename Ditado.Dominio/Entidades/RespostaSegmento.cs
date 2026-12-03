@@ -9,6 +9,7 @@ public class RespostaSegmento
     public int SegmentoId { get; set; }
     public string RespostaFornecida { get; set; } = string.Empty;
     public string? RespostaEsperada { get; set; }
+    public string? FeedbackPedagogicoErro { get; set; }
     public bool Correto { get; set; }
     public bool RespostaAusente { get; set; }
     public LlmAnaliseTarefa? AnaliseLlm { get; set; }

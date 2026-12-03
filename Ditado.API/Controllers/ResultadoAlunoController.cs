@@ -15,6 +15,9 @@ public sealed class ResultadoAlunoController(AlunoService alunoService) : Contro
     /// <remarks>
     /// Requer vínculo ativo na escola registrada na tentativa. Inclui nota, gabarito, escrita do aluno
     /// e dicas do catálogo para lacunas incorretas. Quando ausentes, as dicas são uma lista vazia.
+    /// errosIdentificados lista somente os nomes dos erros confirmados em cada lacuna incorreta.
+    /// feedbackPedagogicoErro contém a dica da IA por lacuna e feedbackPedagogicoTentativa contém o feedback geral.
+    /// Ambos são nulos até que o texto correspondente esteja disponível.
     /// ditadoId identifica o ditado para consultar as outras tentativas do mesmo aluno.
     /// estadoDica indica Aguardando, EmRevisao ou Indisponivel. Nos demais casos é nulo.
     /// </remarks>

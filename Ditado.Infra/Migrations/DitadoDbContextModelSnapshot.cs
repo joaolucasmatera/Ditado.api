@@ -520,6 +520,9 @@ namespace Ditado.Infra.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
 
+                    b.Property<DateTime?>("ProximaTentativaEm")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<int>("RespostaSegmentoId")
                         .HasColumnType("int");
 
@@ -536,6 +539,8 @@ namespace Ditado.Infra.Migrations
                         .IsUnique();
 
                     b.HasIndex("Estado", "CriadaEm");
+
+                    b.HasIndex("Estado", "ProximaTentativaEm");
 
                     b.ToTable("LlmAnalisesTarefas", (string)null);
                 });
@@ -796,6 +801,9 @@ namespace Ditado.Infra.Migrations
                     b.Property<int?>("EscolaId")
                         .HasColumnType("int");
 
+                    b.Property<string>("FeedbackPedagogicoTentativa")
+                        .HasColumnType("longtext");
+
                     b.Property<decimal>("Nota")
                         .HasPrecision(5, 2)
                         .HasColumnType("decimal(5,2)");
@@ -828,6 +836,9 @@ namespace Ditado.Infra.Migrations
 
                     b.Property<int>("EstadoClassificacao")
                         .HasColumnType("int");
+
+                    b.Property<string>("FeedbackPedagogicoErro")
+                        .HasColumnType("longtext");
 
                     b.Property<int?>("MetodoClassificacao")
                         .HasColumnType("int");

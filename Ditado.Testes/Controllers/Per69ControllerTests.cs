@@ -181,6 +181,8 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         Assert.Equal(ditado.Id, inicial.DitadoId);
         Assert.Equal(33.33m, inicial.Nota);
         Assert.Equal(dicaCodigo, Assert.Single(inicial.Detalhes[0].Dicas));
+        Assert.Equal(definicaoTradicional.Nome, Assert.Single(inicial.Detalhes[0].ErrosIdentificados));
+        Assert.Empty(inicial.Detalhes[1].ErrosIdentificados);
         Assert.All(inicial.Detalhes, d => Assert.Equal("Aguardando", d.EstadoDica));
         Assert.Empty(inicial.Detalhes[1].Dicas);
         AssertContratoAluno(corpoInicial);
@@ -211,11 +213,17 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         if (caso == "valido")
         {
             Assert.Equal(dicaLlm, Assert.Single(final.Detalhes[1].Dicas));
+            Assert.Single(final.Detalhes[1].ErrosIdentificados);
+            Assert.Equal("Confira se o verbo combina com o sujeito.", final.Detalhes[1].FeedbackPedagogicoErro);
+            Assert.Equal("Você escreveu tocou corretamente. Releia a segunda frase.", final.FeedbackPedagogicoTentativa);
+            Assert.Equal("Café tem acento no e.", final.Detalhes[0].FeedbackPedagogicoErro);
+            Assert.Null(final.Detalhes[2].FeedbackPedagogicoErro);
             Assert.All(final.Detalhes, d => Assert.Null(d.EstadoDica));
         }
         else
         {
             Assert.Empty(final.Detalhes[1].Dicas);
+            Assert.Empty(final.Detalhes[1].ErrosIdentificados);
             string?[] estados = caso == "indisponivel" ? ["Indisponivel", "Indisponivel", "Indisponivel"] : [null, "EmRevisao", null];
             Assert.Equal(estados, final.Detalhes.Select(d => d.EstadoDica));
         }
@@ -283,7 +291,7 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
     private static void AssertContratoAluno(JsonElement resultado)
     {
         Assert.All(resultado.GetProperty("detalhes").EnumerateArray(), detalhe =>
-            Assert.Equal(new[] { "correto", "dicas", "estadoDica", "respostaAusente", "respostaEsperada", "respostaFornecida", "segmentoId" },
+            Assert.Equal(new[] { "correto", "dicas", "errosIdentificados", "estadoDica", "feedbackPedagogicoErro", "respostaAusente", "respostaEsperada", "respostaFornecida", "segmentoId" },
                 detalhe.EnumerateObject().Select(p => p.Name).Order()));
     }
 }
@@ -394,8 +402,16 @@ public sealed class Per69Factory : CustomWebApplicationFactory
                         candidatosCorrespondentes = (router.Caso is "valido" or "cinco") &&
                             correspondencias.TryGetValue(l.GetProperty("resposta").GetString() ?? "", out var candidato)
                             ? new[] { candidato } : [],
-                        inconclusivo = router.Caso == "inconclusivo" && l.GetProperty("resposta").ValueEquals("chegou")
-                    })
+                        inconclusivo = router.Caso == "inconclusivo" && l.GetProperty("resposta").ValueEquals("chegou"),
+                        feedbackPedagogicoErro = l.GetProperty("resposta").GetString() switch
+                        {
+                            "chegou" => "Confira se o verbo combina com o sujeito.",
+                            "cafe" => "Café tem acento no e.",
+                            _ => null
+                        }
+                    }),
+                    feedbackPedagogicoTentativa = router.Caso == "valido"
+                        ? "Você escreveu tocou corretamente. Releia a segunda frase." : null
                 });
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {

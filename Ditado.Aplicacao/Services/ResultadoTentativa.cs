@@ -48,9 +48,25 @@ internal static class ResultadoTentativa
                 LlmAnaliseEstado.Falha => "Indisponivel",
                 _ => null
             },
-            s.Correto ? [] : Dicas(s))).ToList();
+            s.Correto ? [] : Dicas(s), s.Correto ? [] : ErrosIdentificados(s),
+            s.Correto ? null : s.FeedbackPedagogicoErro)).ToList();
         var acertos = detalhes.Count(d => d.Correto);
-        return new(tentativa.Id, tentativa.DitadoId, tentativa.Nota, detalhes.Count, acertos, detalhes.Count - acertos, detalhes);
+        return new(tentativa.Id, tentativa.DitadoId, tentativa.Nota, detalhes.Count, acertos, detalhes.Count - acertos,
+            detalhes, tentativa.FeedbackPedagogicoTentativa);
+    }
+
+    private static List<string> ErrosIdentificados(RespostaSegmento resposta)
+    {
+        IEnumerable<string> tradicionais = resposta.TiposErro
+            .Select(t => t.ErroCatalogo?.Nome ?? t.TipoErro.ObterDescricaoCurta());
+        if (resposta.TiposErro.Count == 0 && resposta.TipoErro is { } tipo)
+            tradicionais = [tipo.ObterDescricaoCurta()];
+
+        return tradicionais
+            .Concat(resposta.AnaliseLlm?.Candidatos.Where(c => c.Estado == LlmCandidatoEstado.Correspondente)
+                .Select(c => c.Nome) ?? [])
+            .Select(nome => nome.Trim()).Where(nome => nome.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static List<string> Dicas(RespostaSegmento resposta) =>

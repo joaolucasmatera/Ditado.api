@@ -16,11 +16,33 @@ Para executar a API no mesmo host que o Router configurado, injete `Llm__Enabled
 
 ### Limite de saída no Router
 
-`Llm__MaxOutputTokens=0` omite `max_tokens` e `max_completion_tokens` no payload da API para o Free-LLM Router. O Router e o modelo continuam aplicando seus próprios limites. A configuração de desenvolvimento e os dois arquivos Compose usam `0` por padrão. Para impor um limite, configure de 16 a 8192 tokens. Em Docker, defina `LLM_MAX_OUTPUT_TOKENS`.
+Na correção automática pelo Free-LLM Router, o prompt `per69-v8-feedback-especifico` envia `max_tokens: 5000` e inclui um exemplo explícito da estrutura de resposta. A mensagem `user` continua com `ditado`, `errosCandidatos` e `respostas`. Após validar a classificação, o worker salva `feedbackPedagogicoErro` para lacunas preenchidas com escrita diferente do gabarito, inclusive quando nenhum candidato corresponde, e `feedbackPedagogicoTentativa` por tentativa. A consulta autenticada do aluno devolve os textos da própria tentativa quando disponíveis. A página separa a dica do catálogo da dica gerada pela IA e mostra o feedback geral abaixo das palavras. Na ausência de dica, a tela explica a letra faltante quando a diferença é inequívoca ou aponta a palavra esperada na frase. As novas colunas são anuláveis e a migração não reprocessa tentativas antigas.
+
+O limite de 5.000 vale para esse payload de correção. `Llm__MaxOutputTokens` continua sendo usado pelos clientes da cadeia direta e pelo feedback do professor. O Router e o modelo podem aplicar seus próprios limites.
+
+Em 01/12/2026, passaram 44 testes focados da API com Router simulado, incluindo a releitura do feedback salvo, e o E2E do resultado do aluno em 390 px. O E2E verifica as duas fontes de dica, o feedback da tentativa e o retorno à lista de ditados com confirmação quando há respostas preenchidas.
+
+No ambiente local, a API de prévia 5037 consumia a mesma fila com o prompt v6. A prévia foi encerrada e apenas a tentativa de teste 56 foi reprocessada. O Router real aceitou o contrato v8 e o worker gravou cinco dicas por lacuna e um feedback da tentativa.
 
 A leitura da resposta da API continua limitada a 100.000 bytes. Corpos maiores são tratados como saída inválida. Os indicadores de término `length` e `MAX_TOKENS` continuam produzindo o motivo `SaidaTruncada`.
 
 Na validação de 26/11/2026, o build oficial e os 62 testes focados passaram. Os testes de `LlmProviderClient.cs` e `LlmOptions.cs` exercitaram a fila com zero, o formato do payload, um limite positivo, o truncamento e a leitura limitada. O fluxo HTTP da PER-69 usou um Router simulado. A resolução dos dois arquivos Compose confirmou os valores `0` e `4096` sem iniciar serviços. A instância compartilhada permanece com a configuração anterior até a publicação.
+
+## Retentativas automáticas da análise
+
+Em 03/12/2026, foram adicionadas ao backend as retentativas agendadas na mesma fila MySQL. Após timeout, erro de rede, HTTP 401, 403, 408, 429 ou 5xx, o worker permite até três novas chamadas, elegíveis 5, 15 e 60 minutos após a falha anterior. No 429, aceita um prazo posterior informado por `Retry-After`. A migration `20261203120000_AgendarRetentativasLlm` adiciona o horário e seu índice por estado.
+
+O histórico registra cada chamada. O worker envia o lote da tentativa e aplica a primeira saída que satisfaz o contrato. A nota e a correção por código permanecem disponíveis. Quando o limite é atingido, a fila mantém a falha técnica registrada. O reprocessamento administrativo e a recuperação de tentativas legadas em revisão, como a 60, permanecem pendentes.
+
+Na branch `codex/prompt-feedback-correcao`, a compilação e os 60 testes de `LlmAnalysisProcessorTests` e `LlmProviderClientTests` passaram, incluindo 401 seguido de sucesso, espera no 429, esgotamento e preservação da nota.
+
+O QA independente repetiu a suíte focal no worktree `merge-per98-backend` em 03/12/2026 com o SDK .NET 9.0.320. Resultado de 60 aprovados, zero falhas e zero ignorados.
+
+Em 03/12/2026, o desenvolvimento validou a migration em um schema vazio e isolado no MySQL local. O EF registrou a migration no histórico e criou a coluna anulável `datetime(6)` e o índice `(Estado, ProximaTentativaEm)`. Um teste SQL com fixture sintética e chaves estrangeiras ativas confirmou a leitura do horário gravado e a elegibilidade a partir do horário agendado. O rollback removeu os dados da fixture. A API isolada respondeu HTTP 200 no Swagger. A migration também foi aplicada ao ambiente local de teste na porta 5031 após backup, preservando as 63 tentativas existentes.
+
+Em 03/12/2026, um teste de ponta a ponta usou o worker da API, o MySQL isolado e o Router real. A tentativa sintética de ID 3, tarefa 2, recebeu HTTP 503 controlado na primeira chamada. O banco registrou estado pendente, nota 0,00 e retentativa às 02:33:50 (horário de Brasília), exatamente 300 segundos após a falha. Às 02:31:13, o histórico ainda tinha uma única chamada. O worker iniciou a segunda após 301,72 segundos, sem alterar o relógio nem antecipar o agendamento. O Router retornou HTTP 200 com `openai/gpt-oss-120b`. A tarefa foi concluída com dois registros no histórico, um candidato avaliado, feedback da lacuna e da tentativa persistidos e nota 0,00 preservada.
+
+O desenho segue a recomendação de limitar retentativas, aumentar o intervalo e preservar a segurança da reaplicação. O router faz a rotação entre provedores durante cada chamada, enquanto o worker reagenda o lote persistido. [Padrão Retry](https://learn.microsoft.com/azure/architecture/patterns/retry) · [HTTP 429 e Retry-After](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
 
 ## Histórico do piloto v4
 

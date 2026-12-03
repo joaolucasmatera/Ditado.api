@@ -14,13 +14,18 @@ public sealed class LlmAnalysisProcessor(
     ILlmProviderClient providerClient,
     IOptions<LlmOptions> options)
 {
+    private static readonly TimeSpan[] IntervalosRetentativa =
+        [TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15), TimeSpan.FromHours(1)];
+
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {
         if (!options.Value.PodeEnfileirar) return false;
 
-        var vencimento = DateTime.UtcNow.AddMinutes(-5);
+        var agora = DateTime.UtcNow;
+        var vencimento = agora.AddMinutes(-5);
         var respostaId = await context.LlmAnalisesTarefas
-            .Where(t => t.Estado == LlmAnaliseEstado.Pendente ||
+            .Where(t => (t.Estado == LlmAnaliseEstado.Pendente &&
+                (t.ProximaTentativaEm == null || t.ProximaTentativaEm <= agora)) ||
                 (t.Estado == LlmAnaliseEstado.Processando && t.IniciadaEm < vencimento))
             .Where(t => !context.LlmAnalisesTarefas.Any(outra =>
                 outra.RespostaSegmento.RespostaDitadoId == t.RespostaSegmento.RespostaDitadoId &&
@@ -42,14 +47,15 @@ public sealed class LlmAnalysisProcessor(
         var tarefas = resposta.RespostasSegmentos.Select(s => s.AnaliseLlm).OfType<LlmAnaliseTarefa>()
             .Where(t => t.Estado is LlmAnaliseEstado.Pendente or LlmAnaliseEstado.Processando)
             .OrderBy(t => t.Id).ToArray();
-        if (tarefas.Length == 0 || tarefas.Any(t => t.Estado == LlmAnaliseEstado.Processando && t.IniciadaEm >= vencimento))
+        if (tarefas.Length == 0 || tarefas.Any(t => t.ProximaTentativaEm > agora ||
+                (t.Estado == LlmAnaliseEstado.Processando && t.IniciadaEm >= vencimento)))
             return true;
 
-        var agora = DateTime.UtcNow;
         foreach (var tarefa in tarefas)
         {
             tarefa.Estado = LlmAnaliseEstado.Processando;
             tarefa.IniciadaEm = agora;
+            tarefa.ProximaTentativaEm = null;
             tarefa.PromptVersao = options.Value.VersaoAtiva;
             foreach (var interrompida in tarefa.TentativasProvedor.Where(a => a.EncerradaEm is null))
             {
@@ -75,7 +81,7 @@ public sealed class LlmAnalysisProcessor(
             return true;
         }
 
-        await ProcessarAsync(tarefas, entrada, cancellationToken);
+        await ProcessarAsync(resposta, tarefas, entrada, cancellationToken);
         return true;
     }
 
@@ -162,80 +168,90 @@ public sealed class LlmAnalysisProcessor(
             null, null, candidato.ObservacaoPedagogica, exemplos);
     }
 
-    private async Task ProcessarAsync(LlmAnaliseTarefa[] tarefas, LlmAttemptPrompt entrada, CancellationToken cancellationToken)
+    private async Task ProcessarAsync(RespostaDitado resposta, LlmAnaliseTarefa[] tarefas, LlmAttemptPrompt entrada, CancellationToken cancellationToken)
     {
-        var cadeia = options.Value.Simulated
-            ? [new LlmProviderOptions { Provider = "Simulado", Model = "fixture-v1" }]
-            : new List<LlmProviderOptions> { new() { Provider = LlmOptions.RouterProvider, Model = LlmOptions.RouterModel } };
+        var viaRouter = !options.Value.Simulated;
+        var provider = viaRouter
+            ? new LlmProviderOptions { Provider = LlmOptions.RouterProvider, Model = LlmOptions.RouterModel }
+            : new LlmProviderOptions { Provider = "Simulado", Model = "fixture-v1" };
 
         // A menor tarefa ainda pendente guarda a trilha da chamada comum à tentativa.
         var primeira = tarefas[0];
-        for (var i = 0; i < cadeia.Count; i++)
+        var tentativa = new LlmTentativaProvedor
         {
-            var provider = cadeia[i];
-            var tentativa = new LlmTentativaProvedor
-            {
-                Numero = ++primeira.Tentativas, Provedor = provider.Provider, Modelo = provider.Model,
-                PromptVersao = options.Value.VersaoAtiva, IniciadaEm = DateTime.UtcNow
-            };
-            primeira.TentativasProvedor.Add(tentativa);
-            await context.SaveChangesAsync(cancellationToken);
+            Numero = ++primeira.Tentativas, Provedor = provider.Provider, Modelo = provider.Model,
+            PromptVersao = options.Value.VersaoAtiva, IniciadaEm = DateTime.UtcNow
+        };
+        primeira.TentativasProvedor.Add(tentativa);
+        await context.SaveChangesAsync(cancellationToken);
 
-            var chamada = entrada with
-            {
-                Correlacao = new(primeira.RespostaSegmento.RespostaDitadoId, primeira.Id, tentativa.Numero)
-            };
-            var resultado = await providerClient.ClassificarAsync(provider, chamada, cancellationToken);
-            var viaRouter = provider.Provider == LlmOptions.RouterProvider;
-            if (viaRouter && resultado.Outcome == LlmProviderOutcome.Sucesso &&
-                (resultado.ProvedorEfetivo is null || resultado.ModeloEfetivo is null))
-                resultado = resultado with { Outcome = LlmProviderOutcome.SaidaInvalida, Motivo = LlmMotivo.SaidaInvalida };
+        var chamada = entrada with
+        {
+            Correlacao = new(primeira.RespostaSegmento.RespostaDitadoId, primeira.Id, tentativa.Numero)
+        };
+        var resultado = await providerClient.ClassificarAsync(provider, chamada, cancellationToken);
+        if (viaRouter && resultado.Outcome == LlmProviderOutcome.Sucesso &&
+            (resultado.ProvedorEfetivo is null || resultado.ModeloEfetivo is null))
+            resultado = resultado with { Outcome = LlmProviderOutcome.SaidaInvalida, Motivo = LlmMotivo.SaidaInvalida };
 
-            tentativa.Provedor = resultado.ProvedorEfetivo ?? provider.Provider;
-            tentativa.Modelo = resultado.ModeloEfetivo ?? provider.Model;
-            tentativa.TentativasRouter = resultado.TentativasRouter;
-            tentativa.Desfecho = resultado.Outcome.ToString();
-            tentativa.Motivo = resultado.Motivo?.ToString();
-            tentativa.HttpStatus = resultado.HttpStatus;
-            tentativa.EncerradaEm = DateTime.UtcNow;
-            foreach (var tarefa in tarefas)
-            {
-                tarefa.Provedor = viaRouter ? resultado.ProvedorEfetivo : provider.Provider;
-                tarefa.Modelo = viaRouter ? resultado.ModeloEfetivo : provider.Model;
-                tarefa.Origem = viaRouter ? LlmOptions.RouterProvider : i == 0 ? "Primario" : "Backup";
-                tarefa.UltimoErro = tentativa.Motivo;
-            }
+        tentativa.Provedor = resultado.ProvedorEfetivo ?? provider.Provider;
+        tentativa.Modelo = resultado.ModeloEfetivo ?? provider.Model;
+        tentativa.TentativasRouter = resultado.TentativasRouter;
+        tentativa.Desfecho = resultado.Outcome.ToString();
+        tentativa.Motivo = resultado.Motivo?.ToString();
+        tentativa.HttpStatus = resultado.HttpStatus;
+        tentativa.EncerradaEm = DateTime.UtcNow;
+        foreach (var tarefa in tarefas)
+        {
+            tarefa.Provedor = viaRouter ? resultado.ProvedorEfetivo : provider.Provider;
+            tarefa.Modelo = viaRouter ? resultado.ModeloEfetivo : provider.Model;
+            tarefa.Origem = viaRouter ? LlmOptions.RouterProvider : "Primario";
+            tarefa.UltimoErro = tentativa.Motivo;
+        }
 
-            if (resultado.Outcome == LlmProviderOutcome.Tecnica)
+        if (resultado.Outcome == LlmProviderOutcome.Tecnica ||
+            (resultado.Outcome == LlmProviderOutcome.Autenticacao && resultado.HttpStatus is 401 or 403))
+        {
+            if (tentativa.Numero <= IntervalosRetentativa.Length)
             {
-                await context.SaveChangesAsync(cancellationToken);
-                continue;
-            }
-
-            if (resultado.Outcome != LlmProviderOutcome.Sucesso)
-            {
-                Encerrar(tarefas, LlmAnaliseEstado.Revisao, tentativa.Motivo);
-            }
-            else if (resultado.Output is not { } saida || !ValidarSaida(saida, entrada))
-            {
-                tentativa.Desfecho = nameof(LlmProviderOutcome.SaidaInvalida);
-                tentativa.Motivo = nameof(LlmMotivo.SaidaInvalida);
-                Encerrar(tarefas, LlmAnaliseEstado.Revisao, "Resposta do provedor fora do contrato da tentativa.");
+                var proxima = tentativa.EncerradaEm.Value + IntervalosRetentativa[tentativa.Numero - 1];
+                if (resultado.TentarApos is { } tentarApos && tentarApos.UtcDateTime > proxima)
+                    proxima = tentarApos.UtcDateTime;
+                foreach (var tarefa in tarefas)
+                {
+                    tarefa.Estado = LlmAnaliseEstado.Pendente;
+                    tarefa.ProximaTentativaEm = proxima;
+                }
             }
             else
             {
-                AplicarSaida(tarefas, saida);
-                tentativa.Desfecho = tarefas.Any(t => t.Estado == LlmAnaliseEstado.Revisao)
-                    ? "Inconclusiva"
-                    : saida.Classificacoes.Any(c => c.Correspondentes.Count > 0)
-                        ? "ComCorrespondencia" : "SemCorrespondencia";
+                Encerrar(tarefas, LlmAnaliseEstado.Falha, tentativa.Motivo);
             }
-
             await context.SaveChangesAsync(cancellationToken);
             return;
         }
 
-        Encerrar(tarefas, LlmAnaliseEstado.Falha, primeira.UltimoErro ?? "Todos os provedores LLM falharam tecnicamente.");
+        if (resultado.Outcome != LlmProviderOutcome.Sucesso)
+        {
+            Encerrar(tarefas, LlmAnaliseEstado.Revisao, tentativa.Motivo);
+        }
+        else if (resultado.Output is not { } saida || !ValidarSaida(saida, entrada))
+        {
+            tentativa.Desfecho = nameof(LlmProviderOutcome.SaidaInvalida);
+            tentativa.Motivo = nameof(LlmMotivo.SaidaInvalida);
+            Encerrar(tarefas, LlmAnaliseEstado.Revisao, "Resposta do provedor fora do contrato da tentativa.");
+        }
+        else
+        {
+            AplicarSaida(tarefas, saida);
+            if (saida.FeedbackPedagogicoTentativa is { } feedback)
+                resposta.FeedbackPedagogicoTentativa = feedback;
+            tentativa.Desfecho = tarefas.Any(t => t.Estado == LlmAnaliseEstado.Revisao)
+                ? "Inconclusiva"
+                : saida.Classificacoes.Any(c => c.Correspondentes.Count > 0)
+                    ? "ComCorrespondencia" : "SemCorrespondencia";
+        }
+
         await context.SaveChangesAsync(cancellationToken);
     }
 
@@ -283,6 +299,8 @@ public sealed class LlmAnalysisProcessor(
         }
         foreach (var tarefa in tarefas)
         {
+            if (output.FeedbackPorLacuna.TryGetValue(tarefa.RespostaSegmentoId, out var feedback))
+                tarefa.RespostaSegmento.FeedbackPedagogicoErro = feedback;
             tarefa.Estado = output.SegmentosInconclusivos.Contains(tarefa.RespostaSegmentoId) ||
                 tarefa.Candidatos.Any(c => c.Estado == LlmCandidatoEstado.Inconclusivo)
                 ? LlmAnaliseEstado.Revisao : LlmAnaliseEstado.Concluida;

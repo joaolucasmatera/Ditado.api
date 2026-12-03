@@ -62,15 +62,23 @@ public sealed class LlmRouterOutput
 {
     [JsonRequired]
     public List<LlmRouterSegmento> Segmentos { get; init; } = [];
+    public string? FeedbackPedagogicoTentativa { get; init; }
 
     public LlmAnalysisOutput? Converter(LlmAttemptPrompt entrada)
     {
         if (entrada.Router is null || entrada.RespostasInternas is null || Segmentos is null ||
             Segmentos.Count != entrada.RespostasInternas.Count) return null;
         var pendentes = entrada.Lacunas.Where(l => l.Avaliar).Select(l => l.Id).ToHashSet();
+        var escritasDiferentes = entrada.Lacunas
+            .Where(l => l.Escrito is { } escrito && escrito.Trim() != l.Esperado.Trim())
+            .Select(l => l.Id).ToHashSet();
         var grupos = entrada.Candidatos.ToDictionary(c => c.Id, c => new LlmClassificationOutput { CandidatoId = c.Id });
         var vistos = new HashSet<int>();
-        var saida = new LlmAnalysisOutput { Classificacoes = grupos.Values.ToList() };
+        var saida = new LlmAnalysisOutput
+        {
+            Classificacoes = grupos.Values.ToList(),
+            FeedbackPedagogicoTentativa = NormalizarFeedback(FeedbackPedagogicoTentativa)
+        };
         foreach (var segmento in Segmentos)
         {
             if (segmento is null || !vistos.Add(segmento.SegmentoId) ||
@@ -81,6 +89,8 @@ public sealed class LlmRouterOutput
                 !correspondentes.All(grupos.ContainsKey)) return null;
             if (!pendentes.Contains(interno)) continue;
             saida.LacunasAvaliadas.Add(interno);
+            if (escritasDiferentes.Contains(interno) && NormalizarFeedback(segmento.FeedbackPedagogicoErro) is { } feedback)
+                saida.FeedbackPorLacuna.Add(interno, feedback);
             if (segmento.Inconclusivo) saida.SegmentosInconclusivos.Add(interno);
             foreach (var (id, grupo) in grupos)
             {
@@ -90,6 +100,9 @@ public sealed class LlmRouterOutput
         }
         return saida;
     }
+
+    private static string? NormalizarFeedback(string? valor) =>
+        valor?.Trim() is { Length: > 0 and <= 2000 } texto ? texto : null;
 }
 
 public sealed class LlmRouterSegmento
@@ -99,6 +112,7 @@ public sealed class LlmRouterSegmento
     [JsonRequired]
     public List<int> CandidatosCorrespondentes { get; init; } = [];
     public bool Inconclusivo { get; init; }
+    public string? FeedbackPedagogicoErro { get; init; }
 }
 
 public interface ILlmProviderClient
@@ -108,6 +122,10 @@ public interface ILlmProviderClient
 
 public sealed class LlmAnalysisOutput
 {
+    [JsonIgnore]
+    public string? FeedbackPedagogicoTentativa { get; init; }
+    [JsonIgnore]
+    public Dictionary<int, string> FeedbackPorLacuna { get; } = [];
     [JsonIgnore]
     public HashSet<int> SegmentosInconclusivos { get; } = [];
     [JsonRequired]
@@ -148,4 +166,5 @@ public sealed record LlmProviderResponse(
     int? HttpStatus = null,
     string? ProvedorEfetivo = null,
     string? ModeloEfetivo = null,
-    int? TentativasRouter = null);
+    int? TentativasRouter = null,
+    DateTimeOffset? TentarApos = null);

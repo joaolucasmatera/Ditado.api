@@ -16,6 +16,7 @@ public class LlmAnaliseTarefa
     public DateTime CriadaEm { get; set; } = DateTime.UtcNow;
     public DateTime? IniciadaEm { get; set; }
     public DateTime? ConcluidaEm { get; set; }
+    public DateTime? ProximaTentativaEm { get; set; }
 
     public RespostaSegmento RespostaSegmento { get; set; } = null!;
     public ICollection<LlmAnaliseCandidato> Candidatos { get; set; } = new List<LlmAnaliseCandidato>();

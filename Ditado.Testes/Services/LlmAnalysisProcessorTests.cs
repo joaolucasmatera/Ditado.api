@@ -28,7 +28,9 @@ public sealed class LlmAnalysisProcessorTests
     [InlineData("router-alternativo", "FreeLlmRouter", LlmAnaliseEstado.Concluida)]
     [InlineData("router-incompleto", "FreeLlmRouter", LlmAnaliseEstado.Revisao)]
     [InlineData("router-sem-modelo", "FreeLlmRouter", LlmAnaliseEstado.Revisao)]
-    [InlineData("router-fora-do-ar", "FreeLlmRouter", LlmAnaliseEstado.Falha)]
+    [InlineData("router-fora-do-ar", "FreeLlmRouter", LlmAnaliseEstado.Pendente)]
+    [InlineData("router-credencial", "FreeLlmRouter", LlmAnaliseEstado.Pendente)]
+    [InlineData("router-limite", "FreeLlmRouter", LlmAnaliseEstado.Pendente)]
     public async Task EnviaUmaVezPorProvedorEValidaTodasAsLacunasAntesDeGravar(string caso, string ordem, LlmAnaliseEstado estado)
     {
         await using var context = new DitadoDbContext(new DbContextOptionsBuilder<DitadoDbContext>()
@@ -132,6 +134,14 @@ public sealed class LlmAnalysisProcessorTests
             Assert.NotNull(a.EncerradaEm);
             Assert.Equal(caso.StartsWith("router-") ? LlmOptions.RouterPromptVersion : LlmOptions.PromptVersion, a.PromptVersao);
         });
+        if (estado == LlmAnaliseEstado.Pendente)
+        {
+            var primeiraFalha = Assert.Single(trilha);
+            var encerradaEm = Assert.IsType<DateTime>(primeiraFalha.EncerradaEm);
+            var espera = caso == "router-limite" ? TimeSpan.FromMinutes(20) : TimeSpan.FromMinutes(5);
+            Assert.All(tarefas, tarefa => Assert.Equal(encerradaEm + espera,
+                tarefa.ProximaTentativaEm!.Value, TimeSpan.FromSeconds(1)));
+        }
         if (caso == "vazio")
         {
             Assert.Equal("SemCorrespondencia", Assert.Single(trilha).Desfecho);
@@ -153,6 +163,37 @@ public sealed class LlmAnalysisProcessorTests
         }
         Assert.Equal(33.33m, (await context.RespostaDitados.SingleAsync()).Nota);
         Assert.Equal(TipoErro.SubstituicaoLetra, (await context.RespostaSegmentoTiposErro.SingleAsync()).TipoErro);
+
+        if (caso is "router-credencial" or "router-fora-do-ar")
+        {
+            var intervalos = caso == "router-credencial" ? new[] { 5 } : new[] { 5, 15, 60 };
+            foreach (var minutos in intervalos)
+            {
+                Assert.False(await processor.ProcessNextAsync(default));
+                var agendadas = await context.LlmAnalisesTarefas.ToListAsync();
+                Assert.All(agendadas, tarefa =>
+                {
+                    Assert.Equal(tarefa.IniciadaEm!.Value.AddMinutes(minutos),
+                        tarefa.ProximaTentativaEm!.Value, TimeSpan.FromSeconds(2));
+                    tarefa.ProximaTentativaEm = DateTime.UtcNow.AddSeconds(-1);
+                });
+                await context.SaveChangesAsync();
+                context.ChangeTracker.Clear();
+                Assert.True(await processor.ProcessNextAsync(default));
+                context.ChangeTracker.Clear();
+            }
+            Assert.False(await processor.ProcessNextAsync(default));
+            var recuperada = caso == "router-credencial";
+            Assert.All(await context.LlmAnalisesTarefas.ToListAsync(), tarefa =>
+            {
+                Assert.Equal(recuperada ? LlmAnaliseEstado.Concluida : LlmAnaliseEstado.Falha, tarefa.Estado);
+                Assert.Null(tarefa.ProximaTentativaEm);
+            });
+            Assert.Equal(intervalos.Length + 1, await context.Set<LlmTentativaProvedor>().CountAsync());
+            Assert.Equal(33.33m, (await context.RespostaDitados.SingleAsync()).Nota);
+            Assert.Equal(recuperada ? 1 : 0, await context.LlmAnalisesCandidatos
+                .CountAsync(c => c.Estado == LlmCandidatoEstado.Correspondente));
+        }
     }
 
     private static RespostaSegmento Lacuna(DitadoSegmento segmento, string escrito, bool ausente = false) => new()
@@ -194,7 +235,11 @@ public sealed class LlmAnalysisProcessorTests
                 "malformado" => new LlmProviderResponse(LlmProviderOutcome.SaidaInvalida),
                 "nulo" => new LlmProviderResponse(LlmProviderOutcome.Sucesso, new() { Classificacoes = null! }),
                 "router-fora-do-ar" => new(LlmProviderOutcome.Tecnica, Motivo: LlmMotivo.Rede),
-                "router-alternativo" or "router-incompleto" => new(LlmProviderOutcome.Sucesso,
+                "router-credencial" when Chamadas.Count == 1 => new(LlmProviderOutcome.Autenticacao,
+                    Motivo: LlmMotivo.Credencial, HttpStatus: 401),
+                "router-limite" => new(LlmProviderOutcome.Tecnica, Motivo: LlmMotivo.LimiteProvedor,
+                    HttpStatus: 429, TentarApos: DateTimeOffset.UtcNow.AddMinutes(20)),
+                "router-alternativo" or "router-incompleto" or "router-credencial" => new(LlmProviderOutcome.Sucesso,
                     new() { LacunasAvaliadas = cobertura, Classificacoes = grupos }, HttpStatus: 200,
                     ProvedorEfetivo: "provedor-alternativo", ModeloEfetivo: "familia/modelo-alternativo:free", TentativasRouter: 3),
                 "limite" or "terceiro" when provider.Provider == "Groq" =>

@@ -69,7 +69,7 @@ public sealed class LlmProviderClientTests
     [InlineData(0, "length", false, LlmMotivo.SaidaTruncada)]
     [InlineData(0, "MAX_TOKENS", false, LlmMotivo.SaidaTruncada)]
     [InlineData(0, "stop", true, LlmMotivo.SaidaInvalida)]
-    public async Task RouterTrataZeroComoAusenciaDeLimiteNoPayload(int tokens, string fim,
+    public async Task RouterEnviaPromptPedagogicoComCincoMilTokensEValidaSaida(int tokens, string fim,
         bool excedeBuffer, LlmMotivo? motivo)
     {
         var options = new LlmOptions { Enabled = true, RouterUrl = "http://localhost:4000/v1", MaxOutputTokens = tokens };
@@ -78,11 +78,28 @@ public sealed class LlmProviderClientTests
         {
             using var payload = JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
             Assert.False(payload.RootElement.TryGetProperty("max_completion_tokens", out _));
-            Assert.Equal(tokens > 0, payload.RootElement.TryGetProperty("max_tokens", out var limite));
-            if (tokens > 0)
-                Assert.Equal(tokens, limite.GetInt32());
+            Assert.Equal(5000, payload.RootElement.GetProperty("max_tokens").GetInt32());
+            Assert.Equal("auto", payload.RootElement.GetProperty("model").GetString());
+            Assert.Equal("json_object", payload.RootElement.GetProperty("response_format").GetProperty("type").GetString());
+            var mensagens = payload.RootElement.GetProperty("messages");
+            Assert.Equal(2, mensagens.GetArrayLength());
+            Assert.Equal("system", mensagens[0].GetProperty("role").GetString());
+            Assert.Contains("Em cada segmento, inclua feedbackPedagogicoErro.", mensagens[0].GetProperty("content").GetString());
+            Assert.Contains("Na raiz do JSON, inclua feedbackPedagogicoTentativa", mensagens[0].GetProperty("content").GetString());
+            Assert.Equal("user", mensagens[1].GetProperty("role").GetString());
+            using var lote = JsonDocument.Parse(mensagens[1].GetProperty("content").GetString()!);
+            Assert.Equal(new[] { "ditado", "errosCandidatos", "respostas" },
+                lote.RootElement.EnumerateObject().Select(campo => campo.Name).ToArray());
 
-            const string saida = """{"segmentos":[{"segmentoId":101,"candidatosCorrespondentes":[]},{"segmentoId":103,"candidatosCorrespondentes":[]}]}""";
+            const string saida = """
+                {
+                  "segmentos": [
+                    {"segmentoId":101,"candidatosCorrespondentes":[],"inconclusivo":false,"feedbackPedagogicoErro":null},
+                    {"segmentoId":103,"candidatosCorrespondentes":[1],"inconclusivo":false,"feedbackPedagogicoErro":"Observe a escrita."}
+                  ],
+                  "feedbackPedagogicoTentativa":"Você acertou uma parte. Releia a frase. Tente escrevê-la de novo."
+                }
+                """;
             var corpo = JsonSerializer.Serialize(new
             {
                 model = "fixture/modelo",
