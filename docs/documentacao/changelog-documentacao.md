@@ -1,5 +1,18 @@
 # Changelog da documentação
 
+## 03/12/2026 — Suíte do backend para homologação
+
+- Em .NET 10, a suíte passou com 409 aprovações, zero falhas e uma comparação de modelos ignorada. Os ajustes cobrem estado de retentativa, acesso a gabarito conforme publicação, vínculo escolar para operações em turmas e usuários e acentuação das mensagens de edição. As regras de autorização foram preservadas. [Evidências da homologação](../../deploy/lightsail/README.md#validação-local-de-03122026)
+
+## 03/12/2026 — Versões para homologação no Lightsail
+
+- API direcionada ao .NET 10 LTS e frontend do aluno integrado à `develop` local. O bootstrap aplicou 31 migrations em MySQL 8.4.13 vazio, com zero usuários ativos e login legado bloqueado. A suíte completa reproduziu as mesmas 15 falhas do .NET 9, e os 60 testes focais do LLM passaram. Build da imagem Linux e publicação seguem pendentes. [Evidências e operação](../../deploy/lightsail/README.md#validação-local-de-03122026)
+
+## 03/12/2026 — GitFlow simplificado e ambientes do Ditado
+
+- Registrada a decisão de usar AWS Lightsail para homologação a partir de `development` (backend) e `develop` (frontend). A `main` representa a produção futura na UNIRIO. O primeiro deploy de homologação é manual. A promoção para produção reutilizará os digests aprovados pelo QA.
+- Atualizados o README do backend, o referencial, o relatório da aplicação e o [guia do Lightsail](../../deploy/lightsail/README.md). O workflow Azure foi identificado como legado. O primeiro deploy na AWS ainda precisa ser validado e o ambiente de produção ainda não está configurado.
+
 ## 03/12/2026 — Retentativas da correção por IA
 
 - QA independente confirmou os 60 testes focais. O ambiente compartilhado e a migration aplicada em MySQL ficaram fora dessa rodada.

@@ -8,14 +8,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$dotnetRoot = Join-Path $env:USERPROFILE '.dotnet9'
+$dotnetRoot = Split-Path -Parent (Get-Command dotnet.exe -ErrorAction Stop).Source
 $dotnet = Join-Path $dotnetRoot 'dotnet.exe'
-$msbuild = Join-Path $dotnetRoot 'sdk\9.0.320\MSBuild.dll'
 $apiProject = Join-Path $repoRoot 'Ditado.API\Ditado.API.csproj'
 $outputPath = Join-Path $repoRoot $BuildOutput
 $logPath = Join-Path $repoRoot 'work\logs'
 
-if (-not (Test-Path $dotnet)) { throw "SDK .NET 9 não encontrado em $dotnet" }
+if (-not (Test-Path $dotnet)) { throw "SDK .NET 10 não encontrado em $dotnet" }
 if (-not (Test-Path $apiProject)) { throw "Projeto da API não encontrado: $apiProject" }
 
 $docker = Get-Command docker -ErrorAction SilentlyContinue
@@ -33,7 +32,7 @@ foreach ($listener in $listeners) {
 
 if (-not $SkipBuild) {
     New-Item -ItemType Directory -Force $outputPath | Out-Null
-    & $dotnet exec $msbuild $apiProject /t:Build /p:Configuration=Debug /p:OutputPath=$outputPath /p:OutDir=$outputPath /p:RestoreIgnoreFailedSources=true /p:MSBuildEnableWorkloadResolver=false /v:minimal
+    & $dotnet build $apiProject -c Debug -o $outputPath --disable-build-servers -m:1 -p:UseSharedCompilation=false -v:minimal
     if ($LASTEXITCODE -ne 0) { throw "Build da API falhou (código $LASTEXITCODE)." }
 }
 

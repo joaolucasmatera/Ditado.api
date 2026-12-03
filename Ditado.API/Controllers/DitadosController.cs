@@ -226,15 +226,15 @@ public class DitadosController : ControllerBase
 	/// <remarks>
 	/// Disponível somente para professores e administradores. O conteúdo esperado das lacunas
 	/// não é retornado ao aluno; para realização, use o endpoint /realizar, que as mantém ocultas.
-	/// Professores e administradores podem visualizar qualquer ditado ativo, conforme a política
-	/// atual de publicação. Quem pode administrar recebe também os erros selecionados e o indicador de respostas.
+	/// A visualização exige autoria, permissão global ou publicação vigente acessível no escopo do usuário.
+	/// Quem pode administrar recebe também os erros selecionados e o indicador de respostas.
 	/// </remarks>
 	/// <param name="id">ID do ditado</param>
 	/// <returns>Metadados, áudio e segmentos completos do ditado</returns>
 	/// <response code="200">Ditado encontrado</response>
 	/// <response code="401">Não autenticado</response>
 	/// <response code="403">Perfil sem permissão para visualizar o gabarito</response>
-	/// <response code="404">Ditado ativo não encontrado</response>
+	/// <response code="404">Ditado inexistente, inativo ou fora do escopo do usuário</response>
 	[HttpGet("{id}/visualizar")]
 	[Authorize(Roles = "Administrador,Professor")]
 	[ProducesResponseType(typeof(DitadoCompletoDto), StatusCodes.Status200OK)]

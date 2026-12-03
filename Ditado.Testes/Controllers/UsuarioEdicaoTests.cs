@@ -75,7 +75,7 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		return (_tokenAluno, _alunoId);
 	}
 
-	#region Testes de EdiÁ„o PrÛpria
+	#region Testes de Edi√ß√£o Pr√≥pria
 
 	[Fact]
 	public async Task EdicaoPropria_AlterarNome_DevePermitir()
@@ -170,7 +170,7 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		// Assert
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
-		conteudo.Should().Contain("n„o pode alterar seu prÛprio tipo");
+		conteudo.Should().Contain("n√£o pode alterar seu pr√≥prio tipo");
 	}
 
 	[Fact]
@@ -191,21 +191,23 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		// Assert
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
-		conteudo.Should().Contain("n„o pode alterar seu prÛprio status ativo");
+		conteudo.Should().Contain("n√£o pode alterar seu pr√≥prio status ativo");
 	}
 
 	#endregion
 
-	#region Testes de AlteraÁ„o de Ativo
+	#region Testes de Altera√ß√£o de Ativo
 
 	[Fact]
 	public async Task AlterarAtivo_AlunoTentaDesativarOutroAluno_DeveNegar()
 	{
 		// Arrange
-		var (token, _) = await CriarELogarAlunoAsync();
+		var (token, atorId) = await CriarELogarAlunoAsync();
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 		var outroAlunoId = await SolicitarEAprovarUsuario("outro.aluno@teste.com", "Outro Aluno", TipoUsuario.Aluno);
+		await GarantirEscolaEVinculoAsync(atorId, PapelEscolar.Aluno);
+		await GarantirEscolaEVinculoAsync(outroAlunoId, PapelEscolar.Aluno);
 
 		AdicionarTokenAutorizacao(token);
 
@@ -220,17 +222,20 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		// Assert
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
-		conteudo.Should().Contain("Alunos n„o podem alterar status");
+		conteudo.Should().Contain("Alunos n√£o podem alterar status");
+		AdicionarTokenAutorizacao(tokenAdmin);
+		(await GetAsync<UsuarioResponse>($"/api/usuarios/{outroAlunoId}"))!.Ativo.Should().BeTrue();
 	}
 
 	[Fact]
 	public async Task AlterarAtivo_ProfessorDesativaAluno_DevePermitir()
 	{
 		// Arrange
-		var (tokenProf, _) = await CriarELogarProfessorAsync();
+		var (tokenProf, professorId) = await CriarELogarProfessorAsync();
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 		var alunoId = await SolicitarEAprovarUsuario("aluno.desativar@teste.com", "Aluno Para Desativar", TipoUsuario.Aluno);
+		await GarantirEscolaEVinculoAsync(professorId);
 
 		AdicionarTokenAutorizacao(tokenProf);
 
@@ -239,7 +244,13 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 			Ativo = false
 		};
 
-		// Act
+		using var foraDaEscola = await PostAsyncRaw($"/api/usuarios/{alunoId}", request, "PUT");
+		foraDaEscola.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+		AdicionarTokenAutorizacao(tokenAdmin);
+		(await GetAsync<UsuarioResponse>($"/api/usuarios/{alunoId}"))!.Ativo.Should().BeTrue();
+
+		await GarantirEscolaEVinculoAsync(alunoId, PapelEscolar.Aluno);
+		AdicionarTokenAutorizacao(tokenProf);
 		var response = await PostAsync<UsuarioResponse>($"/api/usuarios/{alunoId}", request, "PUT");
 
 		// Assert
@@ -251,10 +262,12 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 	public async Task AlterarAtivo_ProfessorTentaDesativarOutroProfessor_DeveNegar()
 	{
 		// Arrange
-		var (tokenProf, _) = await CriarELogarProfessorAsync();
+		var (tokenProf, atorId) = await CriarELogarProfessorAsync();
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 		var outroProfId = await SolicitarEAprovarUsuario("outro.prof@teste.com", "Outro Professor", TipoUsuario.Professor);
+		await GarantirEscolaEVinculoAsync(atorId, PapelEscolar.Professor);
+		await GarantirEscolaEVinculoAsync(outroProfId, PapelEscolar.Professor);
 
 		AdicionarTokenAutorizacao(tokenProf);
 
@@ -269,7 +282,9 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		// Assert
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
-		conteudo.Should().Contain("Professores sÛ podem alterar status de Alunos");
+		conteudo.Should().Contain("Professores s√≥ podem alterar status de Alunos");
+		AdicionarTokenAutorizacao(tokenAdmin);
+		(await GetAsync<UsuarioResponse>($"/api/usuarios/{outroProfId}"))!.Ativo.Should().BeTrue();
 	}
 
 	[Fact]
@@ -295,16 +310,18 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 
 	#endregion
 
-	#region Testes de AlteraÁ„o de Tipo - Aumento
+	#region Testes de Altera√ß√£o de Tipo - Aumento
 
 	[Fact]
 	public async Task AlterarTipo_ProfessorPromoveAlunoParaProfessor_DevePermitir()
 	{
 		// Arrange
-		var (tokenProf, _) = await CriarELogarProfessorAsync();
+		var (tokenProf, atorId) = await CriarELogarProfessorAsync();
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 		var alunoId = await SolicitarEAprovarUsuario("aluno.promover@teste.com", "Aluno Promover", TipoUsuario.Aluno);
+		await GarantirEscolaEVinculoAsync(atorId, PapelEscolar.Professor);
+		await GarantirEscolaEVinculoAsync(alunoId, PapelEscolar.Aluno);
 
 		AdicionarTokenAutorizacao(tokenProf);
 
@@ -325,10 +342,12 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 	public async Task AlterarTipo_ProfessorTentaPromoverAlunoParaAdmin_DeveNegar()
 	{
 		// Arrange
-		var (tokenProf, _) = await CriarELogarProfessorAsync();
+		var (tokenProf, atorId) = await CriarELogarProfessorAsync();
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 		var alunoId = await SolicitarEAprovarUsuario("aluno.admin@teste.com", "Aluno Admin", TipoUsuario.Aluno);
+		await GarantirEscolaEVinculoAsync(atorId, PapelEscolar.Professor);
+		await GarantirEscolaEVinculoAsync(alunoId, PapelEscolar.Aluno);
 
 		AdicionarTokenAutorizacao(tokenProf);
 
@@ -343,7 +362,9 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		// Assert
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
-		conteudo.Should().Contain("n„o podem promover usu·rios a Administrador");
+		conteudo.Should().Contain("n√£o podem promover usu√°rios a Administrador");
+		AdicionarTokenAutorizacao(tokenAdmin);
+		(await GetAsync<UsuarioResponse>($"/api/usuarios/{alunoId}"))!.Tipo.Should().Be("Aluno");
 	}
 
 	[Fact]
@@ -368,12 +389,13 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 	}
 
 	[Fact]
-	public async Task AlterarTipo_ProfessorPromoveAcessoSolicitadoParaAluno_DevePermitir()
+	public async Task AlterarTipo_ProfessorNaoAtivaSolicitacaoSemVinculoEscolar()
 	{
 		// Arrange
-		var (tokenProf, _) = await CriarELogarProfessorAsync();
+		var (tokenProf, professorId) = await CriarELogarProfessorAsync();
+		await GarantirEscolaEVinculoAsync(professorId);
 
-		// Criar usu·rio com AcessoSolicitado
+		// Criar usu√°rio com AcessoSolicitado
 		RemoverTokenAutorizacao();
 		var solicitacao = new CriarUsuarioRequest
 		{
@@ -381,11 +403,16 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 			Login = "solicitante.promover@teste.com",
 			Senha = "senha123"
 		};
-		await PostAsyncRaw("/api/usuarios/solicitar-acesso", solicitacao);
+		using var enviada = await PostAsyncRaw("/api/usuarios/solicitar-acesso", solicitacao);
+		enviada.StatusCode.Should().Be(HttpStatusCode.OK);
 
+		var tokenAdmin = await ObterTokenAdminAsync();
+		AdicionarTokenAutorizacao(tokenAdmin);
+		var solicitante = (await GetAsync<List<UsuarioResponse>>("/api/usuarios/solicitacoes-pendentes"))!
+			.Single(u => u.Login == solicitacao.Login);
 		AdicionarTokenAutorizacao(tokenProf);
 		var pendentes = await GetAsync<List<UsuarioResponse>>("/api/usuarios/solicitacoes-pendentes");
-		var solicitanteId = pendentes!.First(u => u.Login == "solicitante.promover@teste.com").Id;
+		pendentes.Should().NotContain(u => u.Id == solicitante.Id);
 
 		var request = new AtualizarUsuarioRequest
 		{
@@ -394,25 +421,30 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		};
 
 		// Act
-		var response = await PostAsync<UsuarioResponse>($"/api/usuarios/{solicitanteId}", request, "PUT");
+		using var response = await PostAsyncRaw($"/api/usuarios/{solicitante.Id}", request, "PUT");
 
 		// Assert
-		response.Should().NotBeNull();
-		response!.Tipo.Should().Be("Aluno");
+		response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+		AdicionarTokenAutorizacao(tokenAdmin);
+		var preservado = await GetAsync<UsuarioResponse>($"/api/usuarios/{solicitante.Id}");
+		preservado!.Tipo.Should().Be("AcessoSolicitado");
+		preservado.Ativo.Should().BeFalse();
 	}
 
 	#endregion
 
-	#region Testes de AlteraÁ„o de Tipo - ReduÁ„o
+	#region Testes de Altera√ß√£o de Tipo - Redu√ß√£o
 
 	[Fact]
 	public async Task AlterarTipo_ProfessorTentaRebaixarProfessorParaAluno_DeveNegar()
 	{
 		// Arrange
-		var (tokenProf, _) = await CriarELogarProfessorAsync();
+		var (tokenProf, atorId) = await CriarELogarProfessorAsync();
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 		var outroProfId = await SolicitarEAprovarUsuario("prof.rebaixar@teste.com", "Prof Rebaixar", TipoUsuario.Professor);
+		await GarantirEscolaEVinculoAsync(atorId, PapelEscolar.Professor);
+		await GarantirEscolaEVinculoAsync(outroProfId, PapelEscolar.Professor);
 
 		AdicionarTokenAutorizacao(tokenProf);
 
@@ -428,6 +460,8 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
 		conteudo.Should().Contain("Apenas administradores podem reduzir tipo");
+		AdicionarTokenAutorizacao(tokenAdmin);
+		(await GetAsync<UsuarioResponse>($"/api/usuarios/{outroProfId}"))!.Tipo.Should().Be("Professor");
 	}
 
 	[Fact]
@@ -470,7 +504,7 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		// Assert
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var conteudo = await response.Content.ReadAsStringAsync();
-		conteudo.Should().Contain("N„o È possÌvel alterar usu·rio para tipo 'AcessoSolicitado'");
+		conteudo.Should().Contain("N√£o √© poss√≠vel alterar usu√°rio para tipo 'AcessoSolicitado'");
 	}
 
 	#endregion
@@ -504,13 +538,13 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 
 	#endregion
 
-	// MÈtodos auxiliares
+	// M√©todos auxiliares
 	private async Task<int> SolicitarEAprovarUsuarioSeNaoExiste(string email, string nome, TipoUsuario tipo)
 	{
 		var tokenAdmin = await ObterTokenAdminAsync();
 		AdicionarTokenAutorizacao(tokenAdmin);
 
-		// Verifica se j· existe nas solicitaÁıes pendentes
+		// Verifica se j√° existe nas solicita√ß√µes pendentes
 		var pendentes = await GetAsync<List<UsuarioResponse>>("/api/usuarios/solicitacoes-pendentes");
 		var usuarioPendente = pendentes!.FirstOrDefault(u => u.Login == email);
 
@@ -521,7 +555,7 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 			return usuarioPendente.Id;
 		}
 
-		// Verifica se j· existe aprovado (tenta fazer login)
+		// Verifica se j√° existe aprovado (tenta fazer login)
 		try
 		{
 			RemoverTokenAutorizacao();
@@ -530,7 +564,7 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 
 			if (loginResponse != null)
 			{
-				// Usu·rio j· existe e est· aprovado - busca o ID
+				// Usu√°rio j√° existe e est√° aprovado - busca o ID
 				AdicionarTokenAutorizacao(tokenAdmin);
 				var todosUsuarios = await GetAsync<List<UsuarioResponse>>("/api/usuarios");
 				var usuarioExistente = todosUsuarios!.First(u => u.Login == email);
@@ -539,10 +573,10 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		}
 		catch
 		{
-			// Usu·rio n„o existe ou est· inativo - segue para criar
+			// Usu√°rio n√£o existe ou est√° inativo - segue para criar
 		}
 
-		// Se n„o existe, cria novo
+		// Se n√£o existe, cria novo
 		RemoverTokenAutorizacao();
 		var solicitacao = new CriarUsuarioRequest
 		{
@@ -583,7 +617,7 @@ public class UsuarioEdicaoTests : TesteIntegracaoBase
 		var usuario = usuarios!.FirstOrDefault(u => u.Login == email);
 
 		if (usuario == null)
-			throw new InvalidOperationException($"Usu·rio {email} n„o encontrado nas solicitaÁıes pendentes");
+			throw new InvalidOperationException($"Usu√°rio {email} n√£o encontrado nas solicita√ß√µes pendentes");
 
 		await PostAsyncRaw($"/api/usuarios/{usuario.Id}/aprovar-acesso", new AprovarAcessoRequest { NovoTipo = tipo });
 

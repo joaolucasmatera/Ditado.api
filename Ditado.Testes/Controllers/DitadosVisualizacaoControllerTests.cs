@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.DTOs.Usuarios;
 using Ditado.Dominio.Enums;
@@ -32,13 +33,25 @@ public class DitadosVisualizacaoControllerTests : TesteIntegracaoBase
 	}
 
 	[Fact]
-	public async Task Visualizar_ProfessorPodeConsultarGabarito()
+	public async Task Visualizar_ProfessorDeForaSoRecebeGabaritoAposPublicacao()
 	{
 		var ditadoId = await CriarDitadoComoAdminAsync();
 		var professorToken = await CriarUsuarioEObterTokenAsync(TipoUsuario.Professor);
 		AdicionarTokenAutorizacao(professorToken);
 
-		var resultado = await GetAsync<DitadoCompletoDto>($"/api/ditados/{ditadoId}/visualizar");
+		var caminho = $"/api/ditados/{ditadoId}/visualizar";
+		using var privado = await GetAsyncRaw(caminho);
+		Assert.Equal(HttpStatusCode.NotFound, privado.StatusCode);
+
+		AdicionarTokenAutorizacao(await ObterTokenAdminAsync());
+		using var publicacao = await PostAsyncRaw($"/api/ditados/{ditadoId}/visibilidade",
+			new { nivel = NivelVisibilidade.PublicoGeral });
+		Assert.Equal(HttpStatusCode.NoContent, publicacao.StatusCode);
+		AdicionarTokenAutorizacao(professorToken);
+
+		using var publicado = await GetAsyncRaw(caminho);
+		Assert.Equal(HttpStatusCode.OK, publicado.StatusCode);
+		var resultado = await publicado.Content.ReadFromJsonAsync<DitadoCompletoDto>();
 
 		Assert.NotNull(resultado);
 		Assert.Contains(resultado.Segmentos, segmento => segmento.Tipo == "Lacuna" && segmento.Conteudo == "cachorro");

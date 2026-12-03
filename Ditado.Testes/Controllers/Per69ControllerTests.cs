@@ -224,7 +224,7 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         {
             Assert.Empty(final.Detalhes[1].Dicas);
             Assert.Empty(final.Detalhes[1].ErrosIdentificados);
-            string?[] estados = caso == "indisponivel" ? ["Indisponivel", "Indisponivel", "Indisponivel"] : [null, "EmRevisao", null];
+            string?[] estados = caso == "indisponivel" ? ["Aguardando", "Aguardando", "Aguardando"] : [null, "EmRevisao", null];
             Assert.Equal(estados, final.Detalhes.Select(d => d.EstadoDica));
         }
 
@@ -278,6 +278,18 @@ public sealed class Per69ControllerTests(Per69Factory factory, ITestOutputHelper
         {
             Assert.Equal("Rede", trilha.Motivo);
             Assert.Null(trilha.TentativasRouter);
+            Assert.Null(final.FeedbackPedagogicoTentativa);
+            Assert.All(final.Detalhes, detalhe => Assert.Null(detalhe.FeedbackPedagogicoErro));
+            Assert.NotNull(trilha.EncerradaEm);
+            var tarefas = await db.LlmAnalisesTarefas.AsNoTracking()
+                .Where(t => t.RespostaSegmento.RespostaDitadoId == inicial.RespostaDitadoId)
+                .ToListAsync();
+            Assert.Equal(final.Detalhes.Count, tarefas.Count);
+            Assert.All(tarefas, tarefa =>
+            {
+                Assert.Equal(LlmAnaliseEstado.Pendente, tarefa.Estado);
+                Assert.Equal<DateTime?>(trilha.EncerradaEm.Value.AddMinutes(5), tarefa.ProximaTentativaEm);
+            });
         }
         else if (factory.Router.UsaRouterLocal)
         {

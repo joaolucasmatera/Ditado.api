@@ -312,10 +312,10 @@ public class UsuarioService
         if (isEdicaoPropria)
         {
             if (request.Tipo.HasValue)
-                throw new InvalidOperationException("Voc� n�o pode alterar seu pr�prio tipo.");
+                throw new InvalidOperationException("Você não pode alterar seu próprio tipo.");
             
             if (request.Ativo.HasValue)
-                throw new InvalidOperationException("Voc� n�o pode alterar seu pr�prio status ativo.");
+                throw new InvalidOperationException("Você não pode alterar seu próprio status ativo.");
         }
 
         // Nome (todos podem alterar pr�prio ou Admin/Prof podem alterar de outros)
@@ -398,13 +398,13 @@ public class UsuarioService
     {
         // Aluno n�o pode alterar ningu�m
         if (tipoLogado == TipoUsuario.Aluno)
-            throw new InvalidOperationException("Alunos n�o podem alterar status de outros usu�rios.");
+            throw new InvalidOperationException("Alunos não podem alterar status de outros usuários.");
 
         // Professor s� pode alterar Alunos e AcessoSolicitado
         if (tipoLogado == TipoUsuario.Professor)
         {
             if (tipoAlvo != TipoUsuario.Aluno && tipoAlvo != TipoUsuario.AcessoSolicitado)
-                throw new InvalidOperationException("Professores s� podem alterar status de Alunos e usu�rios com AcessoSolicitado.");
+                throw new InvalidOperationException("Professores só podem alterar status de Alunos e usuários com AcessoSolicitado.");
         }
 
         // Admin pode alterar qualquer um (sem valida��o adicional)
@@ -415,7 +415,7 @@ public class UsuarioService
     {
         // N�o pode reduzir para AcessoSolicitado
         if (tipoNovo == TipoUsuario.AcessoSolicitado)
-            throw new InvalidOperationException("N�o � poss�vel alterar usu�rio para tipo 'AcessoSolicitado'. Para bloquear acesso, desative o usu�rio.");
+            throw new InvalidOperationException("Não é possível alterar usuário para tipo 'AcessoSolicitado'. Para bloquear acesso, desative o usuário.");
 
         var hierarquia = new Dictionary<TipoUsuario, int>
         {
@@ -438,11 +438,11 @@ public class UsuarioService
         if (tipoLogado == TipoUsuario.Professor)
         {
             if (isReducao)
-                throw new InvalidOperationException("Apenas administradores podem reduzir tipo de usu�rio.");
+                throw new InvalidOperationException("Apenas administradores podem reduzir tipo de usuário.");
 
             // Professor s� pode aumentar Aluno > Professor (n�o pode criar Admin)
             if (isAumento && tipoNovo == TipoUsuario.Administrador)
-                throw new InvalidOperationException("Professores n�o podem promover usu�rios a Administrador.");
+                throw new InvalidOperationException("Professores não podem promover usuários a Administrador.");
 
             // Professor s� pode alterar AcessoSolicitado e Alunos
             if (tipoAtual != TipoUsuario.AcessoSolicitado && tipoAtual != TipoUsuario.Aluno)

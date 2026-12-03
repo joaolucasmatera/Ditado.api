@@ -1,6 +1,4 @@
 ﻿using Microsoft.EntityFrameworkCore.Migrations;
-using System.Security.Cryptography;
-using System.Text;
 
 
 #nullable disable
@@ -13,9 +11,7 @@ namespace Ditado.Infra.Migrations
 		/// <inheritdoc />
 		protected override void Up(MigrationBuilder migrationBuilder)
 		{
-			// Gera hash da senha "admin" usando PBKDF2
-			var senhaHash = GerarHashSenha("admin");
-
+			// Preserva o registro histórico sem habilitar a credencial padrão em bancos novos.
 			migrationBuilder.InsertData(
 				table: "Usuarios",
 				columns: new[] { "Nome", "Login", "SenhaHash", "Tipo", "Ativo", "DataCriacao", "DataUltimoAcesso" },
@@ -23,9 +19,9 @@ namespace Ditado.Infra.Migrations
 				{
 					"Administrador Temporário",
 					"admin@admin.com",
-					senhaHash,
+					string.Empty,
 					1, // TipoUsuario.Administrador
-                    true,
+                    false,
 					DateTime.UtcNow,
 					null
 				}
@@ -38,24 +34,5 @@ namespace Ditado.Infra.Migrations
 			migrationBuilder.Sql("DELETE FROM Usuarios WHERE Login = 'admin@admin.com'");
 		}
 
-		// Método auxiliar para gerar hash (replica lógica do PasswordHasher)
-		private string GerarHashSenha(string senha)
-		{
-			const int SaltSize = 16;
-			const int KeySize = 32;
-			const int Iterations = 100000;
-			var Algorithm = HashAlgorithmName.SHA256;
-
-			var salt = RandomNumberGenerator.GetBytes(SaltSize);
-			var hash = Rfc2898DeriveBytes.Pbkdf2(
-				Encoding.UTF8.GetBytes(senha),
-				salt,
-				Iterations,
-				Algorithm,
-				KeySize
-			);
-
-			return $"{Convert.ToHexString(salt)}-{Convert.ToHexString(hash)}";
-		}
 	}
 }

@@ -7,13 +7,13 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $dotnetCandidates = @(
-    (Join-Path $env:LOCALAPPDATA 'dotnet-sdk-9\dotnet.exe'),
-    (Join-Path $env:USERPROFILE '.dotnet9\dotnet.exe'),
+    (Join-Path $env:LOCALAPPDATA 'dotnet-sdk-10\dotnet.exe'),
+    (Join-Path $env:USERPROFILE '.dotnet10\dotnet.exe'),
     'C:\Program Files\dotnet\dotnet.exe'
 )
 $dotnet = $dotnetCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ([string]::IsNullOrWhiteSpace($dotnet)) {
-    throw 'SDK .NET 9 não encontrado. Instale-o em %LOCALAPPDATA%\dotnet-sdk-9 ou na instalação padrão do .NET.'
+    throw 'SDK .NET 10 não encontrado. Instale-o em %LOCALAPPDATA%\dotnet-sdk-10 ou na instalação padrão do .NET.'
 }
 
 $cliHome = Join-Path $env:TEMP 'ditado-dotnet-cli-home'

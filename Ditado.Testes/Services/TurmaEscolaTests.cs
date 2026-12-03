@@ -66,9 +66,13 @@ public sealed class TurmaEscolaTests : IDisposable
         await _context.SaveChangesAsync();
         var service = new TurmaService(_context);
 
-        var erro = await Assert.ThrowsAsync<InvalidOperationException>(() => service.AtribuirDitadoAsync(turma.Id, new AtribuirDitadoRequest { DitadoId = ditado.Id, DataLimite = DateTime.UtcNow.AddDays(1) }));
+        var erro = await Assert.ThrowsAsync<InvalidOperationException>(() => service.AtribuirDitadoAsync(
+            turma.Id, new AtribuirDitadoRequest { DitadoId = ditado.Id, DataLimite = DateTime.UtcNow.AddDays(1) },
+            professor.Id, TipoUsuario.Professor));
 
-        Assert.Contains("sem EscolaId", erro.Message);
+        Assert.Contains("escola da turma", erro.Message);
+        Assert.False(await _context.AplicacoesDitados.AnyAsync());
+        Assert.False(await _context.TurmaDitados.AnyAsync());
     }
 
     public void Dispose()

@@ -1,6 +1,6 @@
 # Referencial consolidado do projeto
 
-**Atualizado em:** 18/11/2026
+**Atualizado em:** 03/12/2026
 
 **Finalidade:** apontar rapidamente para as fontes vigentes do planejamento, evitando redescoberta e divergência entre documentos.
 
@@ -16,6 +16,10 @@ Consulte este índice antes de abrir novas histórias, revisar contratos ou resp
 | [`Ditado/docs/HISTORIAS_EPICO_CATALOGO.md`](../Ditado/docs/HISTORIAS_EPICO_CATALOGO.md) | Mapa de histórias CAT-01 a CAT-10 e critérios de aceite | CAT-08 agora trata do backup e da restauração integral do banco. |
 | [`README.md`](../README.md) | Visão geral do produto, tecnologias e estrutura da solução | Referência introdutória; não substitui as decisões de planejamento. |
 | [`Ditado/DOCUMENTACAO.md`](../Ditado/DOCUMENTACAO.md) | Arquitetura e atores legados do backend | Útil para contexto técnico; a seção de papéis deve ser lida junto das decisões multi-tenant deste índice. |
+
+## Ambientes e publicação
+
+A AWS Lightsail é o ambiente de homologação, com `development` no backend e `develop` no frontend. A UNIRIO é o destino planejado de produção, associado à `main` e ainda sem deploy configurado. O aceite registra a combinação de imagens; a produção deve receber os mesmos digests aprovados em homologação. Consulte o [guia de deploy](../deploy/lightsail/README.md).
 
 ## Contratos e evidências de entrega
 

@@ -8,6 +8,9 @@ work
 backups
 docs
 Ditado.Testes
+frontend-source
+deploy/lightsail/release.env
+deploy/lightsail/backups
 **/bin
 **/obj
 *.user

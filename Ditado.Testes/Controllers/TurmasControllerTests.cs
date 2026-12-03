@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Ditado.Aplicacao.DTOs.Turmas;
 using Ditado.Aplicacao.DTOs.Usuarios;
 using Ditado.Dominio.Enums;
@@ -496,7 +497,7 @@ public async Task ListarTurmasPorAluno_AlunoSemTurmas_DeveRetornarListaVazia()
     }
 
     [Fact]
-    public async Task AtualizarTurma_TrocarProfessor_DevePermitir()
+    public async Task AtualizarTurma_TrocarProfessor_ExigeVinculoNaMesmaEscola()
     {
         // Arrange
         var tokenAdmin = await ObterTokenAdminAsync();
@@ -511,6 +512,13 @@ public async Task ListarTurmasPorAluno_AlunoSemTurmas_DeveRetornarListaVazia()
         {
             ProfessorResponsavelId = prof2Id
         };
+
+        using var semVinculo = await Client.PutAsJsonAsync($"/api/turmas/{turmaId}", request);
+        semVinculo.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var turmaSemAlteracao = await GetAsync<TurmaResponse>($"/api/turmas/{turmaId}");
+        turmaSemAlteracao!.ProfessorResponsavelId.Should().Be(prof1Id);
+
+        await GarantirEscolaEVinculoAsync(prof2Id);
 
         // Act
         var response = await PutAsync<TurmaResponse>($"/api/turmas/{turmaId}", request);
@@ -600,7 +608,10 @@ public async Task ListarTurmasPorAluno_AlunoSemTurmas_DeveRetornarListaVazia()
         var response = await ExcluirAsyncRaw($"/api/turmas/{turmaId}");
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        AdicionarTokenAutorizacao(tokenAdmin);
+        using var turmaPreservada = await GetAsyncRaw($"/api/turmas/{turmaId}");
+        turmaPreservada.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
 	#endregion
