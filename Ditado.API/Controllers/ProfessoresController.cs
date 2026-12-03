@@ -1,4 +1,5 @@
 using Ditado.Aplicacao.DTOs.Professores;
+using Ditado.API.Llm;
 using Ditado.Aplicacao.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,30 +21,93 @@ public class ProfessoresController : ControllerBase
     }
 
     /// <summary>
-    /// Lista todos os ditados atribuídos pelo professor logado
+    /// Retorna o painel geral do professor no perÃ­odo observado dos Ãºltimos 90 dias.
     /// </summary>
     /// <remarks>
-    /// Retorna uma lista de todos os ditados que o professor logado atribuiu a suas turmas.
+    /// Acerto mÃ©dio usa as lacunas das melhores tentativas do perÃ­odo, uma por aluno e atribuiÃ§Ã£o.
+    /// Ditados realizados conta cada atribuiÃ§Ã£o com pelo menos uma entrega. O ranking de palavras
+    /// usa todas as tentativas elegÃ­veis. Todos os dados respeitam o escopo do professor autenticado.
+    /// O feedback salvo Ã© incluÃ­do quando pertence ao mesmo recorte e continua dentro da retenÃ§Ã£o.
+    /// </remarks>
+    /// <param name="paginaAlunos">PÃ¡gina de alunos acompanhados, a partir de 1 (20 itens por pÃ¡gina).</param>
+    /// <param name="paginaPalavras">PÃ¡gina de palavras com mais erros, a partir de 1 (10 itens por pÃ¡gina).</param>
+    /// <param name="agrupamento">Agrupamento da evoluÃ§Ã£o em UTC: dia, semana (padrÃ£o, em blocos de 7 dias a partir do inÃ­cio do recorte) ou mes (mÃªs civil).</param>
+    /// <response code="200">Painel calculado com sucesso; quando nÃ£o hÃ¡ dados, os contadores ficam em zero e a mÃ©dia Ã© nula.</response>
+    /// <response code="400">ParÃ¢metro de paginaÃ§Ã£o ou agrupamento invÃ¡lido.</response>
+    /// <response code="401">NÃ£o autenticado.</response>
+    /// <response code="403">Sem permissÃ£o para consultar o painel.</response>
+    [HttpGet("painel")]
+    [ProducesResponseType(typeof(PainelProfessorDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PainelProfessorDto>> ObterPainel(
+        [FromServices] FeedbackProfessorService feedbackService, CancellationToken ct,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaAlunos = 1,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1,
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("dia|semana|mes")] string agrupamento = "semana")
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var painel = await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras, agrupamento);
+        painel.Feedback = await feedbackService.BuscarAsync(professorId, painel, ct);
+        return Ok(painel);
+    }
+
+    /// <summary>Gera feedback pedagÃ³gico para a visÃ£o geral autorizada do professor.</summary>
+    /// <remarks>Envia ao provedor apenas os agregados do recorte. O texto salvo fica disponÃ­vel no GET do painel.</remarks>
+    /// <response code="200">Feedback salvo, com texto, data de geraÃ§Ã£o e identificaÃ§Ã£o do provedor/modelo de IA quando disponÃ­vel.</response>
+    /// <response code="400">O recorte nÃ£o possui respostas suficientes para a anÃ¡lise.</response>
+    /// <response code="401">NÃ£o autenticado.</response>
+    /// <response code="403">Sem permissÃ£o para consultar o recorte.</response>
+    /// <response code="503">A geraÃ§Ã£o de feedback estÃ¡ indisponÃ­vel.</response>
+    [HttpPost("painel/feedback")]
+    [ProducesResponseType(typeof(PainelProfessorFeedbackDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PainelProfessorFeedbackDto>> GerarFeedbackPainel(
+        [FromServices] FeedbackProfessorClient client, [FromServices] FeedbackProfessorService feedbackService,
+        CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var painel = await _professorService.ObterPainelAsync(professorId);
+        if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte nÃ£o tem respostas avaliadas." });
+        var salvo = await feedbackService.BuscarAsync(professorId, painel, ct);
+        if (salvo is not null) return Ok(salvo);
+        var gerado = await client.GerarAsync(painel, ct);
+        if (gerado is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
+            new { mensagem = "NÃ£o foi possÃ­vel gerar o feedback." });
+        salvo = await feedbackService.SalvarAsync(professorId, painel, gerado.Texto, FeedbackProfessorClient.PromptVersao,
+            gerado.Provedor, gerado.Modelo, ct);
+        return salvo is null ? Forbid() : Ok(salvo);
+    }
+
+    /// <summary>
+    /// Lista todos os ditados atribuï¿½dos pelo professor logado
+    /// </summary>
+    /// <remarks>
+    /// Retorna os ditados atribuÃ­dos Ã s turmas em que o professor Ã© responsÃ¡vel ou coprofessor.
     /// 
-    /// **Ordenação:** Data limite ASC (vencidos primeiro)
+    /// **Ordenaï¿½ï¿½o:** Data limite ASC (vencidos primeiro)
     /// 
     /// **Inclui:**
-    /// - Dados da turma (nome, série, ano letivo)
-    /// - Dados do ditado (título, descrição, categorias)
-    /// - Data de atribuição e data limite
-    /// - **% de conclusão** (quantos alunos já fizeram)
-    /// - **Nota média** (baseada na 1ª tentativa de cada aluno)
+    /// - Dados da turma (nome, sï¿½rie, ano letivo)
+    /// - Dados do ditado (tï¿½tulo, descriï¿½ï¿½o, categorias)
+    /// - Data de atribuiï¿½ï¿½o e data limite
+    /// - **% de conclusï¿½o** (quantos alunos jï¿½ fizeram)
+    /// - **Nota mÃ©dia** (baseada no melhor resultado de cada aluno)
     /// 
-    /// **Critério:** Sempre considera apenas a **primeira tentativa** de cada aluno
+    /// **CritÃ©rio:** considera o melhor resultado de cada aluno; todas as tentativas permanecem preservadas.
     /// 
     /// **Exemplo de resposta:**
     /// 
     ///     [
     ///       {
     ///         "turmaId": 5,
-    ///         "turmaNome": "5º Ano A",
+    ///         "turmaNome": "5ï¿½ Ano A",
     ///         "ditadoId": 10,
-    ///         "ditadoTitulo": "Ortografia Básica",
+    ///         "ditadoTitulo": "Ortografia Bï¿½sica",
     ///         "dataLimite": "2024-12-10T23:59:59Z",
     ///         "vencido": true,
     ///         "totalAlunos": 25,
@@ -53,10 +117,10 @@ public class ProfessoresController : ControllerBase
     ///       }
     ///     ]
     /// </remarks>
-    /// <returns>Lista de ditados atribuídos</returns>
+    /// <returns>Lista de ditados atribuï¿½dos</returns>
     /// <response code="200">Lista retornada com sucesso</response>
-    /// <response code="401">Não autenticado</response>
-    /// <response code="403">Sem permissão (apenas Professor e Admin)</response>
+    /// <response code="401">Nï¿½o autenticado</response>
+    /// <response code="403">Sem permissï¿½o (apenas Professor e Admin)</response>
     [HttpGet("meus-ditados-atribuidos")]
     [ProducesResponseType(typeof(List<DitadoAtribuidoResumoDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -69,42 +133,45 @@ public class ProfessoresController : ControllerBase
     }
 
     /// <summary>
-    /// Obtém detalhes de um ditado atribuído a uma turma (drill-down)
+    /// Obtï¿½m detalhes de um ditado atribuï¿½do a uma turma (drill-down)
     /// </summary>
     /// <remarks>
-    /// Retorna informações detalhadas sobre os resultados dos alunos em um ditado específico.
+    /// Retorna informaï¿½ï¿½es detalhadas sobre os resultados dos alunos em um ditado especï¿½fico.
     /// 
     /// **Inclui:**
     /// 
     /// **1. Lista de Alunos:**
-    /// - Nome, matrícula
+    /// - Nome, matrï¿½cula
     /// - Se fez o ditado
-    /// - Data de entrega (1ª tentativa)
-    /// - Nota (1ª tentativa)
+    /// - Data de entrega do melhor resultado
+    /// - Nota do melhor resultado
     /// - Erro mais comum
     /// - Se entregou atrasado
     /// 
-    /// **2. Gráfico de Erros por Tipo:**
-    /// - Agregação de todos os erros da turma
-    /// - Considera apenas 1ª tentativa de cada aluno
-    /// - Formato: `[{ tipoErroId, descricao, descricaoCurta, quantidade }]`
+    /// **2. Grï¿½fico de Erros por Tipo:**
+    /// - Agregaï¿½ï¿½o de todos os erros da turma
+    /// - Considera o melhor resultado de cada aluno
+    /// - Inclui achados por CÃ³digo e LLM com a origem e o ID do catÃ¡logo quando disponÃ­vel.
+    /// - Cada categoria conta uma vez por lacuna. Para LLM, tipoErroId Ã© 0.
+    /// - Os contadores de lacunas incorretas sem classificaÃ§Ã£o e aguardando LLM distinguem ausÃªncia de achados de ausÃªncia de erros.
+    /// - Exemplo: `[{ tipoErroId: 0, erroCatalogoId: 31, origem: "LLM", descricaoCurta: "ConcordÃ¢ncia verbal", quantidade: 1 }]`
     /// 
-    /// **3. Gráfico de Erros por Palavra:**
+    /// **3. Grï¿½fico de Erros por Palavra:**
     /// - Lista de palavras (lacunas) do ditado
     /// - Quantidade de alunos que erraram cada palavra
-    /// - Percentual de erro em relação aos alunos que fizeram
-    /// - Considera apenas 1ª tentativa de cada aluno
+    /// - Percentual de erro em relaï¿½ï¿½o aos alunos que fizeram
+    /// - Considera o melhor resultado de cada aluno
     /// - Ordenado pela ordem das palavras no ditado
     /// 
-    /// **Critério:** Sempre considera apenas a **primeira tentativa** de cada aluno
+    /// **CritÃ©rio:** considera o melhor resultado de cada aluno; todas as tentativas permanecem preservadas.
     /// 
     /// **Exemplo de resposta:**
     /// 
     ///     {
     ///       "turmaId": 5,
-    ///       "turmaNome": "5º Ano A",
+    ///       "turmaNome": "5ï¿½ Ano A",
     ///       "ditadoId": 10,
-    ///       "ditadoTitulo": "Ortografia Básica",
+    ///       "ditadoTitulo": "Ortografia Bï¿½sica",
     ///       "totalAlunos": 25,
     ///       "alunosQueFizeram": 18,
     ///       "percentualConclusao": 72.0,
@@ -112,28 +179,36 @@ public class ProfessoresController : ControllerBase
     ///       "alunos": [
     ///         {
     ///           "alunoId": 100,
-    ///           "nome": "João Silva",
+    ///           "nome": "Joï¿½o Silva",
     ///           "matricula": "2024001",
     ///           "fez": true,
     ///           "dataEntrega": "2024-12-08T14:30:00Z",
     ///           "nota": 85.5,
-    ///           "erroMaisComum": "Erro de acentuação",
+    ///           "numeroTentativas": 3,
+    ///           "erroMaisComum": "Erro de acentuaï¿½ï¿½o",
     ///           "atrasado": false
     ///         }
     ///       ],
     ///       "errosPorTipo": [
     ///         {
     ///           "tipoErroId": 2,
-    ///           "descricao": "Erro de acentuação",
-    ///           "descricaoCurta": "Acentuação",
+    ///           "descricao": "Erro de acentuaï¿½ï¿½o",
+    ///           "descricaoCurta": "Acentuaï¿½ï¿½o",
     ///           "quantidade": 12
     ///         },
     ///         {
     ///           "tipoErroId": 1,
-    ///           "descricao": "Erro ortográfico",
+    ///           "descricao": "Erro ortogrï¿½fico",
     ///           "descricaoCurta": "Ortografia",
     ///           "quantidade": 8
     ///         }
+    ///       ],
+    ///       "errosPorCategoria": [
+    ///         {
+    ///           "categoriaPedagogica": { "codigo": "HIBRIDO_ACENTUACAO", "nome": "AcentuaÃ§Ã£o", "familia": "HÃ­brida" },
+    ///           "quantidade": 12
+    ///         },
+    ///         { "categoriaPedagogica": null, "quantidade": 1 }
     ///       ],
     ///       "errosPorPalavra": [
     ///         {
@@ -142,12 +217,12 @@ public class ProfessoresController : ControllerBase
     ///           "percentualErro": 66.67
     ///         },
     ///         {
-    ///           "palavra": "árvore",
+    ///           "palavra": "ï¿½rvore",
     ///           "quantidadeErros": 15,
     ///           "percentualErro": 83.33
     ///         },
     ///         {
-    ///           "palavra": "três",
+    ///           "palavra": "trï¿½s",
     ///           "quantidadeErros": 8,
     ///           "percentualErro": 44.44
     ///         }
@@ -156,11 +231,11 @@ public class ProfessoresController : ControllerBase
     /// </remarks>
     /// <param name="turmaId">ID da turma</param>
     /// <param name="ditadoId">ID do ditado</param>
-    /// <returns>Detalhes da atribuição com resultados dos alunos</returns>
+    /// <returns>Detalhes da atribuiï¿½ï¿½o com resultados dos alunos</returns>
     /// <response code="200">Detalhes retornados com sucesso</response>
-    /// <response code="401">Não autenticado</response>
-    /// <response code="403">Sem permissão (turma não pertence ao professor)</response>
-    /// <response code="404">Atribuição não encontrada</response>
+    /// <response code="401">Nï¿½o autenticado</response>
+    /// <response code="403">Sem permissï¿½o (turma nï¿½o pertence ao professor)</response>
+    /// <response code="404">Atribuiï¿½ï¿½o nï¿½o encontrada</response>
     [HttpGet("turmas/{turmaId}/ditados/{ditadoId}/resultados")]
     [ProducesResponseType(typeof(DitadoAtribuidoDetalheDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -172,8 +247,42 @@ public class ProfessoresController : ControllerBase
         var resultado = await _professorService.ObterDetalhesAtribuicaoAsync(turmaId, ditadoId, professorId);
 
         if (resultado == null)
-            return NotFound(new { mensagem = "Atribuição não encontrada ou você não tem permissão para visualizá-la." });
+            return NotFound(new { mensagem = "Atribuiï¿½ï¿½o nï¿½o encontrada ou vocï¿½ nï¿½o tem permissï¿½o para visualizï¿½-la." });
 
         return Ok(resultado);
     }
+
+    /// <summary>
+    /// Lista o histÃ³rico de tentativas de um aluno em um ditado atribuÃ­do Ã  turma.
+    /// </summary>
+    /// <remarks>
+    /// O professor responsÃ¡vel ou coprofessor com vÃ­nculo na escola consulta as tentativas em ordem da mais recente para a
+    /// mais antiga. Cada item traz a data e o resultado com nota, lacunas e classificaÃ§Ãµes por origem.
+    /// Cada achado traz categoriaPedagogica (codigo, nome e familia) preservada no histÃ³rico, ou nula
+    /// quando ausente. Exemplo de categoria: {"codigo":"HIBRIDO_ACENTUACAO","nome":"AcentuaÃ§Ã£o","familia":"HÃ­brida"}.
+    /// Quando registrado, cada achado LLM inclui modeloLlm, o identificador efetivo da classificacao.
+    /// Exemplo de item: {"dataRealizacao":"2026-11-23T14:30:00Z","resultado":{"respostaDitadoId":12,"nota":80,"totalLacunas":5,"acertos":4,"erros":1}}.
+    /// </remarks>
+    /// <param name="turmaId">ID da turma em que o docente Ã© responsÃ¡vel ou coprofessor.</param>
+    /// <param name="ditadoId">ID do ditado atribuÃ­do Ã  turma.</param>
+    /// <param name="alunoId">ID do aluno vinculado Ã  atribuiÃ§Ã£o.</param>
+    /// <response code="200">HistÃ³rico do aluno no ditado da turma.</response>
+    /// <response code="401">AutenticaÃ§Ã£o necessÃ¡ria.</response>
+    /// <response code="403">Papel de professor ou administrador necessÃ¡rio.</response>
+    /// <response code="404">HistÃ³rico indisponÃ­vel para a turma, o aluno ou o ditado informados.</response>
+    [HttpGet("turmas/{turmaId:int}/alunos/{alunoId:int}/ditados/{ditadoId:int}/tentativas")]
+    [ProducesResponseType(typeof(List<TentativaAlunoProfessorDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<List<TentativaAlunoProfessorDto>>> ListarTentativasAluno(
+        int turmaId, int ditadoId, int alunoId)
+    {
+        var professorId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
+        var tentativas = await _professorService.ListarTentativasAlunoAsync(turmaId, ditadoId, alunoId, professorId);
+        return tentativas is null
+            ? NotFound(new { mensagem = "HistÃ³rico indisponÃ­vel para esta turma, aluno e ditado." })
+            : Ok(tentativas);
+    }
 }
+

@@ -50,7 +50,7 @@ public class TurmaServiceTests : IDisposable
 	{
 		var turma = new Turma
 		{
-			Nome = "5º Ano A",
+			Nome = "5ï¿½ Ano A",
 			Serie = 5,
 			AnoLetivo = 2024,
 			ProfessorResponsavelId = professorId,
@@ -76,6 +76,53 @@ public class TurmaServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MatriculaPosteriorSincronizaAplicacoesAtivasEReutilizaParticipacao()
+	{
+		var professor = await CriarProfessorAsync();
+		var turma = await CriarTurmaAsync(professor.Id);
+		var escola = new Escola { Nome = "Escola de teste", Ativa = true };
+		turma.Escola = escola;
+		var aluno = new Usuario
+		{
+			Nome = "Aluno de teste", Login = "aluno@teste.invalid", Tipo = TipoUsuario.Aluno, Ativo = true,
+			SenhaHash = "hash sintÃ©tico"
+		};
+		aluno.VinculosEscolares.Add(new VinculoEscolar { Escola = escola, Papel = PapelEscolar.Aluno, Ativo = true });
+		_context.Usuarios.Add(aluno);
+		await _context.SaveChangesAsync();
+		var ditado = await CriarDitadoAsync(professor.Id);
+		var ditadoInativo = await CriarDitadoAsync(professor.Id);
+		var ativa = new AplicacaoDitado { Turma = turma, Escola = escola, Ditado = ditado, DataLimite = DateTime.UtcNow.AddDays(1) };
+		var inativa = new AplicacaoDitado { Turma = turma, Escola = escola, Ditado = ditadoInativo, Ativa = false };
+		_context.AplicacoesDitados.AddRange(ativa, inativa);
+		turma.Alunos.Add(aluno);
+		await _context.SaveChangesAsync();
+
+		// MatrÃ­cula existente sem participante, como nos registros anteriores Ã  correÃ§Ã£o.
+		await _turmaService.AtualizarTurmaAsync(turma.Id, new AtualizarTurmaRequest { AlunosIds = [aluno.Id] });
+		var consultaAluno = new AlunoService(_context);
+		Assert.Equal(ditado.Id, Assert.Single(await consultaAluno.ListarMeusDitadosAsync(aluno.Id)).DitadoId);
+		var participacao = Assert.Single(await _context.ParticipacoesAplicacoes.ToListAsync());
+
+		await _turmaService.AtualizarTurmaAsync(turma.Id, new AtualizarTurmaRequest { AlunosIds = [] });
+		Assert.NotNull(participacao.RevogadaEm);
+		Assert.Empty(await consultaAluno.ListarMeusDitadosAsync(aluno.Id));
+
+		await _turmaService.AtualizarTurmaAsync(turma.Id, new AtualizarTurmaRequest { AlunosIds = [aluno.Id] });
+		Assert.Null(participacao.RevogadaEm);
+		Assert.Equal(ditado.Id, Assert.Single(await consultaAluno.ListarMeusDitadosAsync(aluno.Id)).DitadoId);
+		Assert.Same(participacao, Assert.Single(await _context.ParticipacoesAplicacoes.ToListAsync()));
+
+		await _turmaService.RemoverAlunoAsync(turma.Id, aluno.Id);
+		Assert.NotNull(participacao.RevogadaEm);
+		Assert.Empty(await consultaAluno.ListarMeusDitadosAsync(aluno.Id));
+
+		await _turmaService.AdicionarAlunoAsync(turma.Id, aluno.Id);
+		Assert.Null(participacao.RevogadaEm);
+		Assert.Equal(ditado.Id, Assert.Single(await consultaAluno.ListarMeusDitadosAsync(aluno.Id)).DitadoId);
+	}
+
+	[Fact]
 	public async Task AtribuirDitado_ComDadosValidos_DeveAtribuirComSucesso()
 	{
 		// Arrange
@@ -94,10 +141,10 @@ public class TurmaServiceTests : IDisposable
 
 		// Assert
 		Assert.True(resultado);
-		var atribuicao = await _context.TurmaDitados
+		var atribuicao = await _context.AplicacoesDitados
 			.FirstOrDefaultAsync(td => td.TurmaId == turma.Id && td.DitadoId == ditado.Id);
 		Assert.NotNull(atribuicao);
-		Assert.Equal(request.DataLimite.Date, atribuicao.DataLimite.Date);
+		Assert.Equal(request.DataLimite.Date, atribuicao.DataLimite!.Value.Date);
 		Assert.True(atribuicao.DataAtribuicao <= DateTime.UtcNow);
 	}
 
@@ -139,7 +186,7 @@ public class TurmaServiceTests : IDisposable
 			() => _turmaService.AtribuirDitadoAsync(turma.Id, request)
 		);
 
-		Assert.Equal("Ditado não encontrado.", exception.Message);
+		Assert.Equal("Ditado nÃ£o encontrado.", exception.Message);
 	}
 
 	[Fact]
@@ -150,14 +197,15 @@ public class TurmaServiceTests : IDisposable
 		var turma = await CriarTurmaAsync(professor.Id);
 		var ditado = await CriarDitadoAsync(professor.Id);
 
-		var atribuicaoExistente = new TurmaDitado
+		var atribuicaoExistente = new AplicacaoDitado
 		{
+			EscolaId = turma.EscolaId ?? 0,
 			TurmaId = turma.Id,
 			DitadoId = ditado.Id,
 			DataAtribuicao = DateTime.UtcNow,
 			DataLimite = DateTime.UtcNow.AddDays(5)
 		};
-		_context.TurmaDitados.Add(atribuicaoExistente);
+		_context.AplicacoesDitados.Add(atribuicaoExistente);
 		await _context.SaveChangesAsync();
 
 		var request = new AtribuirDitadoRequest
@@ -171,7 +219,7 @@ public class TurmaServiceTests : IDisposable
 			() => _turmaService.AtribuirDitadoAsync(turma.Id, request)
 		);
 
-		Assert.Equal("Este ditado já está atribuído a esta turma.", exception.Message);
+		Assert.Equal("Este ditado jÃ¡ estÃ¡ atribuÃ­do a esta turma.", exception.Message);
 	}
 
 	[Fact]
@@ -182,14 +230,15 @@ public class TurmaServiceTests : IDisposable
 		var turma = await CriarTurmaAsync(professor.Id);
 		var ditado = await CriarDitadoAsync(professor.Id);
 
-		var atribuicao = new TurmaDitado
+		var atribuicao = new AplicacaoDitado
 		{
+			EscolaId = turma.EscolaId ?? 0,
 			TurmaId = turma.Id,
 			DitadoId = ditado.Id,
 			DataAtribuicao = DateTime.UtcNow,
 			DataLimite = DateTime.UtcNow.AddDays(5)
 		};
-		_context.TurmaDitados.Add(atribuicao);
+		_context.AplicacoesDitados.Add(atribuicao);
 		await _context.SaveChangesAsync();
 
 		var novaDataLimite = DateTime.UtcNow.AddDays(10);
@@ -203,9 +252,9 @@ public class TurmaServiceTests : IDisposable
 
 		// Assert
 		Assert.True(resultado);
-		var atribuicaoAtualizada = await _context.TurmaDitados
+		var atribuicaoAtualizada = await _context.AplicacoesDitados
 			.FirstAsync(td => td.TurmaId == turma.Id && td.DitadoId == ditado.Id);
-		Assert.Equal(novaDataLimite.Date, atribuicaoAtualizada.DataLimite.Date);
+		Assert.Equal(novaDataLimite.Date, atribuicaoAtualizada.DataLimite!.Value.Date);
 	}
 
 	[Fact]
@@ -232,14 +281,15 @@ public class TurmaServiceTests : IDisposable
 		var turma = await CriarTurmaAsync(professor.Id);
 		var ditado = await CriarDitadoAsync(professor.Id);
 
-		var atribuicao = new TurmaDitado
+		var atribuicao = new AplicacaoDitado
 		{
+			EscolaId = turma.EscolaId ?? 0,
 			TurmaId = turma.Id,
 			DitadoId = ditado.Id,
 			DataAtribuicao = DateTime.UtcNow,
 			DataLimite = DateTime.UtcNow.AddDays(5)
 		};
-		_context.TurmaDitados.Add(atribuicao);
+		_context.AplicacoesDitados.Add(atribuicao);
 		await _context.SaveChangesAsync();
 
 		// Act
@@ -247,9 +297,10 @@ public class TurmaServiceTests : IDisposable
 
 		// Assert
 		Assert.True(resultado);
-		var atribuicaoRemovida = await _context.TurmaDitados
+		var atribuicaoRemovida = await _context.AplicacoesDitados
 			.FirstOrDefaultAsync(td => td.TurmaId == turma.Id && td.DitadoId == ditado.Id);
-		Assert.Null(atribuicaoRemovida);
+		Assert.NotNull(atribuicaoRemovida);
+		Assert.False(atribuicaoRemovida!.Ativa);
 	}
 
 	[Fact]
@@ -270,7 +321,7 @@ public class TurmaServiceTests : IDisposable
 		var turma1 = await CriarTurmaAsync(professor.Id);
 		var turma2 = new Turma
 		{
-			Nome = "5º Ano B",
+			Nome = "5ï¿½ Ano B",
 			Serie = 5,
 			AnoLetivo = 2024,
 			ProfessorResponsavelId = professor.Id,
@@ -300,7 +351,7 @@ public class TurmaServiceTests : IDisposable
 		// Assert
 		Assert.True(resultado1);
 		Assert.True(resultado2);
-		var atribuicoes = await _context.TurmaDitados
+		var atribuicoes = await _context.AplicacoesDitados
 			.Where(td => td.DitadoId == ditado.Id)
 			.ToListAsync();
 		Assert.Equal(2, atribuicoes.Count);

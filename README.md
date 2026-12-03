@@ -17,13 +17,13 @@ API para gerenciamento e aplicação de atividades de ditado escolar. O sistema 
 
 ## Tecnologias
 
-- .NET 9 / ASP.NET Core Web API
+- .NET 10 LTS / ASP.NET Core Web API
 - Entity Framework Core 9
 - MySQL 8
 - JWT Bearer Authentication
 - Swagger / OpenAPI
 - xUnit e FluentAssertions para testes
-- GitHub Actions para build e deploy no Azure App Service
+- GitHub Actions para integração contínua e publicação de imagens
 
 ## Estrutura do projeto
 
@@ -141,9 +141,9 @@ dotnet build
 
 ## Deploy
 
-O repositório possui um workflow em `.github/workflows/master_api-ditado.yml` que executa build e publicação quando há push no branch `master`, com deploy configurado para o Azure App Service `api-ditado`.
+O GitFlow simplificado usa `development` (backend) e `develop` (frontend) para homologação no AWS Lightsail. A `main` representa a produção planejada na UNIRIO, cujo deploy ainda não está configurado.
 
-As credenciais e identificadores do Azure devem permanecer configurados como secrets no GitHub Actions.
+Consulte o [guia de homologação e promoção de releases](deploy/lightsail/README.md). A configuração em `.github/workflows/master_api-ditado.yml` é o workflow legado para Azure App Service.
 
 ## Escopo atual e próximos passos
 

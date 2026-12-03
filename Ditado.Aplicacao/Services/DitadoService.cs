@@ -2,9 +2,12 @@ using Ditado.Aplicacao.DTOs;
 using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Enums;
 using Ditado.Dominio.Extensions;
+using Ditado.Dominio.Services;
 using Ditado.Infra.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using System.Text.RegularExpressions;
+using Ditado.Aplicacao.Llm;
 
 namespace Ditado.Aplicacao.Services;
 
@@ -12,58 +15,71 @@ public class DitadoService
 {
 	private readonly DitadoDbContext _context;
 	private readonly CategoriaService _categoriaService;
+	private readonly LlmOptions _llmOptions;
+	private readonly VisibilidadeService _visibilidade;
 
-	public DitadoService(DitadoDbContext context, CategoriaService categoriaService)
+	public DitadoService(DitadoDbContext context, CategoriaService categoriaService, IOptions<LlmOptions>? llmOptions = null,
+		VisibilidadeService? visibilidade = null)
 	{
 		_context = context;
 		_categoriaService = categoriaService;
+		_llmOptions = llmOptions?.Value ?? new LlmOptions();
+		_visibilidade = visibilidade ?? new VisibilidadeService(context);
 	}
 
 	public async Task<DitadoResponse> CriarDitadoAsync(CriarDitadoRequest request, int autorId)
 	{
 		var segmentos = ParsearTextoComLacunas(request.TextoComMarcacoes);
 		var audioDados = ExtrairAudioDeBase64(request.AudioBase64);
+		if (request.ErroCatalogoIds is not { Count: > 0 })
+			throw new InvalidOperationException("Selecione pelo menos um erro do catÃ¡logo.");
+		var (escolaId, professorId) = await ResolverContextoSelecaoAsync(autorId, request.Visibilidade?.EscolaId);
+		var publicacao = request.Visibilidade is null ? null :
+			await _visibilidade.PrepararPublicacaoDitadoAsync(request.Visibilidade, request.ErroCatalogoIds, autorId);
+		var errosSelecionados = await ObterNovosErrosAsync(request.ErroCatalogoIds, escolaId, professorId);
+		var agora = DateTime.UtcNow;
 
 		var ditado = new Dominio.Entidades.Ditado
 		{
 			Titulo = request.Titulo,
 			Descricao = request.Descricao,
 			AudioLeitura = audioDados,
-			DataCriacao = DateTime.UtcNow,
+			DataCriacao = agora,
 			Ativo = true,
 			AutorId = autorId,
-			Segmentos = segmentos
+			Segmentos = segmentos,
+			EscolaSelecaoErrosId = escolaId
 		};
 
-		_context.Ditados.Add(ditado);
-		await _context.SaveChangesAsync();
-
-		// ADICIONAR: Associar categorias ao ditado
 		if (request.CategoriaIds != null && request.CategoriaIds.Any())
 		{
 			await _categoriaService.ValidarCategoriasAsync(request.CategoriaIds);
-
 			foreach (var categoriaId in request.CategoriaIds.Distinct())
-			{
-				_context.DitadoCategorias.Add(new DitadoCategoria
-				{
-					DitadoId = ditado.Id,
-					CategoriaId = categoriaId,
-					DataAssociacao = DateTime.UtcNow
-				});
-			}
-
-			await _context.SaveChangesAsync();
+				ditado.DitadoCategorias.Add(new DitadoCategoria { CategoriaId = categoriaId, DataAssociacao = agora });
 		}
 
+		foreach (var erro in errosSelecionados)
+		{
+			erro.UtilizadoEm ??= agora;
+			ditado.ErrosCatalogoSelecionados.Add(new DitadoErroCatalogo { ErroCatalogo = erro });
+		}
+		if (publicacao is not null)
+			ditado.Publicacoes.Add(publicacao);
+		_context.Ditados.Add(ditado);
+		await _context.SaveChangesAsync();
 		return await ObterDitadoComCategoriasAsync(ditado.Id);
 	}
 
-	public async Task<DitadoParaRealizarResponse?> ObterDitadoParaRealizarAsync(int id)
+	public async Task<DitadoParaRealizarResponse?> ObterDitadoParaRealizarAsync(int id, int? usuarioId = null, TipoUsuario? tipoUsuario = null)
 	{
+		var administradorGlobal = usuarioId.HasValue && tipoUsuario == TipoUsuario.Administrador && await _context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral);
 		var ditado = await _context.Ditados
 			.Include(d => d.Segmentos)
-			.FirstOrDefaultAsync(d => d.Id == id && d.Ativo);
+			.Include(d => d.Publicacoes).ThenInclude(p => p.TurmasAlvo)
+			.FirstOrDefaultAsync(d => d.Id == id && d.Ativo && (usuarioId == null || administradorGlobal || d.AutorId == usuarioId ||
+				d.Publicacoes.Any(p => p.ChaveVigente != null && (p.Nivel == NivelVisibilidade.PublicoGeral ||
+				(p.Nivel == NivelVisibilidade.Instituicao && p.EscolaId != null && _context.VinculosEscolares.Any(v => v.UsuarioId == usuarioId && v.EscolaId == p.EscolaId && v.Ativo)) ||
+				(p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.Turma.ProfessorResponsavelId == usuarioId || t.Turma.Alunos.Any(a => a.Id == usuarioId)))))));
 
 		if (ditado == null)
 			return null;
@@ -85,81 +101,226 @@ public class DitadoService
 		};
 	}
 
-	public async Task<ResultadoDitadoResponse?> SubmeterRespostaAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
+	/// <summary>
+	/// ObtÃƒÂ©m os metadados, ÃƒÂ¡udio e segmentos completos de um ditado ativo para visualizaÃƒÂ§ÃƒÂ£o por staff.
+	/// </summary>
+	public async Task<DitadoCompletoDto?> ObterDitadoCompletoPorIdAsync(int id)
 	{
+		return await ObterDitadoCompletoPorIdAsync(id, null, null);
+	}
+
+	public async Task<DitadoCompletoDto?> ObterDitadoCompletoPorIdAsync(int id, int? usuarioId, TipoUsuario? tipoUsuario)
+	{
+		var administradorGlobal = usuarioId.HasValue && tipoUsuario == TipoUsuario.Administrador && await _context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral);
 		var ditado = await _context.Ditados
 			.Include(d => d.Segmentos)
+			.Include(d => d.Autor)
+			.Include(d => d.DitadoCategorias)
+				.ThenInclude(dc => dc.Categoria)
+			.Include(d => d.ErrosCatalogoSelecionados).ThenInclude(e => e.ErroCatalogo)
+			.FirstOrDefaultAsync(d => d.Id == id && d.Ativo && (usuarioId == null || administradorGlobal || d.AutorId == usuarioId || d.Publicacoes.Any(p => p.ChaveVigente != null && (p.Nivel == NivelVisibilidade.PublicoGeral || (p.Nivel == NivelVisibilidade.Instituicao && p.EscolaId != null && _context.VinculosEscolares.Any(v => v.UsuarioId == usuarioId && v.EscolaId == p.EscolaId && v.Ativo)) || (p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.Turma.ProfessorResponsavelId == usuarioId || t.Turma.Alunos.Any(a => a.Id == usuarioId)))))));
+
+		if (ditado == null)
+			return null;
+
+		var podeVerSelecao = !usuarioId.HasValue || await PodeAdministrarDitadoAsync(_context, ditado, usuarioId.Value, tipoUsuario);
+		return new DitadoCompletoDto
+		{
+			Id = ditado.Id,
+			Titulo = ditado.Titulo,
+			Descricao = ditado.Descricao,
+			DataCriacao = ditado.DataCriacao,
+			AutorId = ditado.AutorId,
+			AutorNome = ditado.Autor?.Nome,
+			ErrosCatalogo = podeVerSelecao ? MapearSelecao(ditado) : [],
+			PossuiRespostas = podeVerSelecao && await _context.RespostaDitados.AnyAsync(r => r.DitadoId == id),
+			Categorias = ditado.DitadoCategorias
+				.Select(associacao => new CategoriaSimplificadaDto
+				{
+					Id = associacao.Categoria.Id,
+					Nome = associacao.Categoria.Nome
+				})
+				.ToList(),
+			AudioBase64 = $"data:{Dominio.Entidades.Ditado.AudioMimeTypePadrao};base64,{Convert.ToBase64String(ditado.AudioLeitura)}",
+			Segmentos = ditado.Segmentos
+				.OrderBy(segmento => segmento.Ordem)
+				.Select(segmento => new SegmentoCompletoDto
+				{
+					Id = segmento.Id,
+					Ordem = segmento.Ordem,
+					Tipo = segmento.Tipo.ToString(),
+					Conteudo = segmento.Conteudo
+				})
+				.ToList()
+		};
+	}
+
+	public async Task<ResultadoDitadoResponse?> SubmeterRespostaAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
+	{
+		var tentativa = await GravarRespostaAsync(ditadoId, request, alunoId);
+		return tentativa is null ? null : ResultadoTentativa.Mapear(tentativa);
+	}
+
+	public async Task<ResultadoAlunoResponse?> SubmeterRespostaAlunoAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
+	{
+		var tentativa = await GravarRespostaAsync(ditadoId, request, alunoId);
+		return tentativa is null ? null : ResultadoTentativa.MapearAluno(tentativa);
+	}
+
+	private async Task<RespostaDitado?> GravarRespostaAsync(int ditadoId, SubmeterRespostaRequest request, int alunoId)
+	{
+		await using var transacao = await SelecaoErrosCatalogo.BloquearDitadoAsync(_context, ditadoId);
+		var ditado = await _context.Ditados
+			.Include(d => d.Segmentos)
+			.Include(d => d.ErrosCatalogoSelecionados).ThenInclude(e => e.ErroCatalogo)
 			.FirstOrDefaultAsync(d => d.Id == ditadoId && d.Ativo);
 
 		if (ditado == null)
 			return null;
 
+		var usaCatalogo = ditado.ErrosCatalogoSelecionados.Count > 0;
+		var aplicacao = await _context.AplicacoesDitados
+			.Where(a => a.DitadoId == ditadoId && a.Ativa && a.Participacoes.Any(p => p.AlunoId == alunoId && !p.RevogadaEm.HasValue))
+			.Where(a => !usaCatalogo || (a.Escola.Ativa && a.Turma.Ativo && a.Turma.EscolaId == a.EscolaId &&
+				a.Turma.Alunos.Any(u => u.Id == alunoId && u.Ativo) &&
+				_context.VinculosEscolares.Any(v => v.UsuarioId == alunoId && v.EscolaId == a.EscolaId && v.Ativo)))
+			.Include(a => a.ErrosSelecionados).ThenInclude(e => e.ErroCatalogo)
+			.OrderByDescending(a => a.DataAtribuicao)
+			.FirstOrDefaultAsync();
+
+		if (usaCatalogo && aplicacao == null)
+		{
+			var ator = await _context.Usuarios.SingleOrDefaultAsync(u => u.Id == alunoId && u.Ativo);
+			if (ator == null || (ator.Tipo == TipoUsuario.Aluno
+				? !await _context.TurmaDitados.AnyAsync(t => t.DitadoId == ditadoId && t.Turma.Ativo &&
+					t.Turma.Alunos.Any(a => a.Id == alunoId) && (t.Turma.EscolaId == null ||
+						_context.VinculosEscolares.Any(v => v.UsuarioId == alunoId && v.EscolaId == t.Turma.EscolaId && v.Ativo && v.Escola.Ativa)))
+				: !await PodeAdministrarDitadoAsync(_context, ditado, alunoId, ator.Tipo)))
+				return null;
+		}
+
+		var definicoes = aplicacao == null
+			? ditado.ErrosCatalogoSelecionados.Select(e => e.ErroCatalogo)
+			: aplicacao.ErrosSelecionados.Select(e => e.ErroCatalogo);
+		var candidatosLlm = _llmOptions.PodeEnfileirar && usaCatalogo && aplicacao?.EscolaId != null
+			? definicoes.Where(e => !e.RegraClassificacao.HasValue).ToArray()
+			: [];
+		var idsCandidatos = candidatosLlm.Select(e => e.Id).ToArray();
+		var versoesCandidatos = candidatosLlm.Length == 0
+			? new Dictionary<int, int>()
+			: await _context.PublicacoesErrosCatalogo
+				.Where(p => idsCandidatos.Contains(p.ErroCatalogoId))
+				.GroupBy(p => p.ErroCatalogoId)
+				.Select(g => new { Id = g.Key, Versao = g.Max(p => p.Versao) })
+				.ToDictionaryAsync(p => p.Id, p => p.Versao);
+		var regrasSelecionadas = usaCatalogo
+			? definicoes.Where(e => e.RegraClassificacao.HasValue).ToDictionary(e => e.RegraClassificacao!.Value)
+			: new Dictionary<TipoErro, ErroCatalogo>();
+		var regras = regrasSelecionadas.Keys.ToHashSet();
 		var respostaDitado = new RespostaDitado
 		{
 			DitadoId = ditadoId,
 			AlunoId = alunoId,
+			AplicacaoDitadoId = aplicacao?.Id,
+			EscolaId = aplicacao?.EscolaId,
 			DataRealizacao = DateTime.UtcNow
 		};
 
-		var detalhes = new List<DetalheRespostaDto>();
 		int acertos = 0;
 		int totalLacunas = 0;
 
-		foreach (var resposta in request.Respostas)
+		var respostas = request.Respostas.GroupBy(r => r.SegmentoId).ToDictionary(g => g.Key, g => g.First().Resposta);
+		foreach (var segmento in ditado.Segmentos.Where(s => s.Tipo == TipoSegmento.Lacuna).OrderBy(s => s.Ordem))
 		{
-			var segmento = ditado.Segmentos.FirstOrDefault(s => s.Id == resposta.SegmentoId);
-			if (segmento == null || segmento.Tipo != TipoSegmento.Lacuna)
-				continue;
-
+			var presente = respostas.TryGetValue(segmento.Id, out var resposta);
+			resposta ??= string.Empty;
 			totalLacunas++;
-			var correto = NormalizarTexto(resposta.Resposta) == NormalizarTexto(segmento.Conteudo);
+			var correto = presente && NormalizarTextoParaComparacao(resposta) == NormalizarTextoParaComparacao(segmento.Conteudo);
 			if (correto) acertos++;
 
-			var tipoErro = correto ? TipoErro.Nenhum : IdentificarTipoErro(resposta.Resposta, segmento.Conteudo);
+			var tiposErro = correto ? Array.Empty<TipoErro>() :
+				ClassificadorTiposErro.IdentificarTiposErro(resposta, segmento.Conteudo, regras);
 
 			var respostaSegmento = new RespostaSegmento
 			{
+				Segmento = segmento,
 				SegmentoId = segmento.Id,
-				RespostaFornecida = resposta.Resposta,
+				RespostaFornecida = resposta,
+				RespostaAusente = !presente,
+				RespostaEsperada = segmento.Conteudo,
 				Correto = correto,
-				TipoErro = correto ? null : tipoErro
+				EstadoClassificacao = correto ? EstadoClassificacao.NaoSeAplica :
+					(tiposErro.Count > 0 ? EstadoClassificacao.Classificado : EstadoClassificacao.NaoClassificado),
+				MetodoClassificacao = tiposErro.Count > 0 ? MetodoClassificacao.Codigo : null,
+				TiposErro = tiposErro.Select(tipo =>
+				{
+					var erro = regrasSelecionadas[tipo];
+					var categoria = CategoriasPedagogicas.DaDefinicao(erro);
+					return new RespostaSegmentoTipoErro
+					{
+						TipoErro = tipo,
+						ErroCatalogoId = erro.Id,
+						ErroCatalogo = erro,
+						CategoriaPedagogicaCodigo = categoria?.Codigo,
+						CategoriaPedagogicaNome = categoria?.Nome,
+						CategoriaPedagogicaFamilia = categoria?.Familia
+					};
+				}).ToList()
 			};
 
 			respostaDitado.RespostasSegmentos.Add(respostaSegmento);
-
-			detalhes.Add(new DetalheRespostaDto
+			if (candidatosLlm.Length > 0)
 			{
-				SegmentoId = segmento.Id,
-				RespostaFornecida = resposta.Resposta,
-				RespostaEsperada = segmento.Conteudo,
-				Correto = correto,
-				TipoErro = correto ? null : tipoErro.ObterDescricao()
-			});
+				respostaSegmento.AnaliseLlm = new LlmAnaliseTarefa
+				{
+					RespostaSegmento = respostaSegmento,
+					PromptVersao = _llmOptions.VersaoAtiva,
+					Candidatos = candidatosLlm.Select(erro =>
+					{
+						var categoria = CategoriasPedagogicas.DaDefinicao(erro);
+						return new LlmAnaliseCandidato
+						{
+							ErroCatalogoId = erro.Id,
+							Codigo = erro.Codigo,
+							Nome = erro.Nome,
+							CategoriaPedagogicaCodigo = categoria?.Codigo,
+							CategoriaPedagogicaNome = categoria?.Nome,
+							CategoriaPedagogicaFamilia = categoria?.Familia,
+							Descricao = erro.Descricao,
+							ExemploEsperado = erro.ExemploEsperado,
+							ExemploResposta = erro.ExemploResposta,
+							ExemplosAdicionaisJson = erro.ExemplosAdicionaisJson,
+							ObservacaoPedagogica = erro.ObservacaoPedagogica,
+							Versao = versoesCandidatos.GetValueOrDefault(erro.Id)
+						};
+					}).ToList()
+				};
+			}
 		}
 
-		respostaDitado.Nota = totalLacunas > 0 ? (decimal)acertos / totalLacunas * 100 : 0;
+		respostaDitado.Nota = totalLacunas > 0
+			? decimal.Round((decimal)acertos / totalLacunas * 100, 2, MidpointRounding.AwayFromZero)
+			: 0;
 
 		_context.RespostaDitados.Add(respostaDitado);
 		await _context.SaveChangesAsync();
+		if (transacao != null)
+			await transacao.CommitAsync();
 
-		return new ResultadoDitadoResponse
-		{
-			RespostaDitadoId = respostaDitado.Id,
-			Nota = respostaDitado.Nota,
-			TotalLacunas = totalLacunas,
-			Acertos = acertos,
-			Erros = totalLacunas - acertos,
-			Detalhes = detalhes
-		};
+		return respostaDitado;
 	}
 
-	public async Task<List<DitadoResponse>> ListarDitadosAsync()
+	public async Task<List<DitadoResponse>> ListarDitadosAsync(int? usuarioId = null, TipoUsuario? tipoUsuario = null)
 	{
+		var administradorGlobal = usuarioId.HasValue && tipoUsuario == TipoUsuario.Administrador && await _context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral);
 		return await _context.Ditados
 			.Include(d => d.DitadoCategorias)
 			.ThenInclude(dc => dc.Categoria)
 			.Include(d => d.Autor)
-			.Where(d => d.Ativo)
+			.Where(d => d.Ativo && (usuarioId == null || administradorGlobal || d.AutorId == usuarioId ||
+				d.Publicacoes.Any(p => p.ChaveVigente != null && (p.Nivel == NivelVisibilidade.PublicoGeral ||
+				(p.Nivel == NivelVisibilidade.Instituicao && p.EscolaId != null && _context.VinculosEscolares.Any(v => v.UsuarioId == usuarioId && v.EscolaId == p.EscolaId && v.Ativo)) ||
+				(p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.Turma.ProfessorResponsavelId == usuarioId || t.Turma.Alunos.Any(a => a.Id == usuarioId)))))))
 			.OrderByDescending(d => d.DataCriacao)
 			.Select(d => new DitadoResponse
 			{
@@ -169,6 +330,7 @@ public class DitadoService
 				DataCriacao = d.DataCriacao,
 				AutorId = d.AutorId,
 				AutorNome = d.Autor != null ? d.Autor.Nome : null, 
+				NivelVisibilidade = d.Publicacoes.Where(p => p.ChaveVigente != null).OrderByDescending(p => p.Versao).Select(p => p.Nivel.ToString()).FirstOrDefault(),
 				Categorias = d.DitadoCategorias
 					.Select(dc => new CategoriaSimplificadaDto
 					{
@@ -186,10 +348,12 @@ public class DitadoService
 			.Include(d => d.DitadoCategorias)
 			.ThenInclude(dc => dc.Categoria)
 			.Include(d => d.Autor)
+			.Include(d => d.Publicacoes)
+			.Include(d => d.ErrosCatalogoSelecionados).ThenInclude(e => e.ErroCatalogo)
 			.FirstOrDefaultAsync(d => d.Id == ditadoId);
 
 		if (ditado == null)
-			throw new InvalidOperationException("Ditado não encontrado.");
+			throw new InvalidOperationException("Ditado nÃ¯Â¿Â½o encontrado.");
 
 		return new DitadoResponse
 		{
@@ -199,6 +363,8 @@ public class DitadoService
 			DataCriacao = ditado.DataCriacao,
 			AutorId = ditado.AutorId,
 			AutorNome = ditado.Autor?.Nome,
+			ErrosCatalogo = MapearSelecao(ditado),
+			NivelVisibilidade = ditado.Publicacoes.Where(p => p.ChaveVigente != null).OrderByDescending(p => p.Versao).Select(p => p.Nivel.ToString()).FirstOrDefault(),
 			Categorias = ditado.DitadoCategorias
 				.Select(dc => new CategoriaSimplificadaDto
 				{
@@ -209,7 +375,7 @@ public class DitadoService
 		};
 	}
 
-	public async Task<DitadoResponse?> AtualizarCategoriasAsync(int ditadoId, List<int> categoriaIds)
+	public async Task<DitadoResponse?> AtualizarCategoriasAsync(int ditadoId, List<int> categoriaIds, int? usuarioId = null, TipoUsuario? tipoUsuario = null)
 	{
 		var ditado = await _context.Ditados
 			.Include(d => d.DitadoCategorias)
@@ -217,14 +383,16 @@ public class DitadoService
 
 		if (ditado == null)
 			return null;
+		if (usuarioId.HasValue && !await PodeAdministrarDitadoAsync(_context, ditado, usuarioId.Value, tipoUsuario))
+			throw new InvalidOperationException("UsuÃ¡rio sem escopo para este ditado.");
 
 		// Validar categorias
 		await _categoriaService.ValidarCategoriasAsync(categoriaIds);
 
-		// Remover associações antigas
+		// Remover associaÃ¯Â¿Â½Ã¯Â¿Â½es antigas
 		_context.DitadoCategorias.RemoveRange(ditado.DitadoCategorias);
 
-		// Adicionar novas associações
+		// Adicionar novas associaÃ¯Â¿Â½Ã¯Â¿Â½es
 		foreach (var categoriaId in categoriaIds.Distinct())
 		{
 			_context.DitadoCategorias.Add(new DitadoCategoria
@@ -240,20 +408,47 @@ public class DitadoService
 		return await ObterDitadoComCategoriasAsync(ditado.Id);
 	}
 
-	public async Task<DitadoResponse?> AtualizarDitadoAsync(int id, AtualizarDitadoRequest request)
+	public async Task<DitadoResponse?> AtualizarDitadoAsync(int id, AtualizarDitadoRequest request, int? usuarioId = null, TipoUsuario? tipoUsuario = null)
 	{
+		await using var transacao = request.ErroCatalogoIds != null || request.Visibilidade != null
+			? await SelecaoErrosCatalogo.BloquearDitadoAsync(_context, id)
+			: null;
 		var ditado = await _context.Ditados
 			.Include(d => d.DitadoCategorias)
+			.Include(d => d.ErrosCatalogoSelecionados)
 			.FirstOrDefaultAsync(d => d.Id == id);
 
 		if (ditado == null)
 			return null;
+		if (usuarioId.HasValue && !await PodeAdministrarDitadoAsync(_context, ditado, usuarioId.Value, tipoUsuario))
+			throw new InvalidOperationException("UsuÃ¡rio sem escopo para este ditado.");
 
-		// Atualizar título se fornecido
+		var atorId = usuarioId ?? ditado.AutorId ?? 0;
+		var anteriores = ditado.ErrosCatalogoSelecionados.Select(e => e.ErroCatalogoId).ToHashSet();
+		var selecaoAlterada = request.ErroCatalogoIds != null && !anteriores.SetEquals(request.ErroCatalogoIds);
+		var publicacao = request.Visibilidade is null ? null :
+			await _visibilidade.PrepararPublicacaoDitadoAsync(request.Visibilidade,
+				request.ErroCatalogoIds?.ToArray() ?? anteriores.ToArray(), atorId);
+		if (publicacao != null && (!ditado.Ativo || ditado.ArquivadoEm.HasValue || request.Ativo == false))
+			throw new InvalidOperationException("Ditado inativo ou arquivado nÃ£o pode ser publicado.");
+		if (selecaoAlterada && publicacao == null)
+		{
+			var vigente = await _context.PublicacoesDitados.Include(p => p.TurmasAlvo)
+				.SingleOrDefaultAsync(p => p.DitadoId == id && p.ChaveVigente != null);
+			if (vigente is not null)
+				await SelecaoErrosCatalogo.ValidarVisibilidadeAsync(_context, vigente.Nivel, vigente.EscolaId,
+					vigente.TurmasAlvo.Select(t => t.TurmaId).ToArray(), request.ErroCatalogoIds!);
+		}
+
+		if (request.CategoriaIds is { Count: > 0 })
+			await _categoriaService.ValidarCategoriasAsync(request.CategoriaIds);
+		if (request.ErroCatalogoIds != null)
+			await AtualizarSelecaoAsync(ditado, request.ErroCatalogoIds, atorId);
+
 		if (!string.IsNullOrWhiteSpace(request.Titulo))
 			ditado.Titulo = request.Titulo;
 
-		// Atualizar descrição se fornecido (permite limpar)
+		// Atualizar descriÃ¯Â¿Â½Ã¯Â¿Â½o se fornecido (permite limpar)
 		if (request.Descricao != null)
 			ditado.Descricao = string.IsNullOrWhiteSpace(request.Descricao) ? null : request.Descricao;
 
@@ -264,14 +459,10 @@ public class DitadoService
 		// Atualizar categorias se fornecido (permite 0 categorias)
 		if (request.CategoriaIds != null)
 		{
-			// Validar categorias se houver alguma
-			if (request.CategoriaIds.Any())
-				await _categoriaService.ValidarCategoriasAsync(request.CategoriaIds);
-
-			// Remover associações antigas
+			// Remover associaÃ¯Â¿Â½Ã¯Â¿Â½es antigas
 			_context.DitadoCategorias.RemoveRange(ditado.DitadoCategorias);
 
-			// Adicionar novas associações (pode ser lista vazia)
+			// Adicionar novas associaÃ¯Â¿Â½Ã¯Â¿Â½es (pode ser lista vazia)
 			foreach (var categoriaId in request.CategoriaIds.Distinct())
 			{
 				_context.DitadoCategorias.Add(new DitadoCategoria
@@ -283,9 +474,111 @@ public class DitadoService
 			}
 		}
 
-		await _context.SaveChangesAsync();
+		if (publicacao is not null)
+			await _visibilidade.RegistrarPublicacaoDitadoAsync(id, publicacao);
+		else
+			await _context.SaveChangesAsync();
+		if (transacao != null)
+			await transacao.CommitAsync();
 
 		return await ObterDitadoComCategoriasAsync(ditado.Id);
+	}
+
+	private async Task AtualizarSelecaoAsync(Dominio.Entidades.Ditado ditado, List<int> erroIds, int atorId)
+	{
+		if (await _context.RespostaDitados.AnyAsync(r => r.DitadoId == ditado.Id))
+			throw new InvalidOperationException("NÃƒÂ£o ÃƒÂ© possÃƒÂ­vel alterar a seleÃƒÂ§ÃƒÂ£o depois da primeira resposta.");
+		if (erroIds.Count == 0)
+			throw new InvalidOperationException("Selecione pelo menos um erro do catÃƒÂ¡logo.");
+
+		var atorDoDitado = ditado.AutorId;
+		var escolaOrigem = ditado.EscolaSelecaoErrosId ?? await _context.PublicacoesDitados
+			.Where(p => p.DitadoId == ditado.Id && p.ChaveVigente != null)
+			.Select(p => p.EscolaId).FirstOrDefaultAsync()
+			?? await _context.VinculosEscolares.Where(v => v.UsuarioId == atorDoDitado && v.Ativo && v.Escola.Ativa)
+				.Select(v => (int?)v.EscolaId).FirstOrDefaultAsync();
+		var (escolaId, professorId) = await ResolverContextoSelecaoAsync(atorId, escolaOrigem);
+		var ids = erroIds.ToHashSet();
+		var adicionados = ids.Except(ditado.ErrosCatalogoSelecionados.Select(e => e.ErroCatalogoId)).ToArray();
+		var novos = await ObterNovosErrosAsync(adicionados, escolaId, professorId);
+
+		var aplicacoes = await _context.AplicacoesDitados.Where(a => a.DitadoId == ditado.Id && a.Ativa)
+			.Include(a => a.ErrosSelecionados).ToListAsync();
+		var turmasLegadas = await _context.TurmaDitados.Where(t => t.DitadoId == ditado.Id)
+			.Select(t => new { t.TurmaId, t.Turma.EscolaId }).ToListAsync();
+		foreach (var aplicacao in aplicacoes)
+			await SelecaoErrosCatalogo.ValidarDestinoAsync(_context, aplicacao.EscolaId, aplicacao.TurmaId, adicionados);
+		foreach (var turma in turmasLegadas)
+			await SelecaoErrosCatalogo.ValidarDestinoAsync(_context, turma.EscolaId, turma.TurmaId, adicionados);
+
+		ditado.EscolaSelecaoErrosId = escolaId;
+		foreach (var anterior in ditado.ErrosCatalogoSelecionados.Where(e => !ids.Contains(e.ErroCatalogoId)).ToArray())
+		{
+			ditado.ErrosCatalogoSelecionados.Remove(anterior);
+			_context.DitadosErrosCatalogo.Remove(anterior);
+		}
+		foreach (var erro in novos)
+		{
+			erro.UtilizadoEm ??= DateTime.UtcNow;
+			ditado.ErrosCatalogoSelecionados.Add(new DitadoErroCatalogo { ErroCatalogo = erro });
+		}
+		foreach (var aplicacao in aplicacoes)
+		{
+			_context.AplicacoesErrosCatalogo.RemoveRange(aplicacao.ErrosSelecionados.Where(e => !ids.Contains(e.ErroCatalogoId)).ToArray());
+			foreach (var erro in novos)
+				aplicacao.ErrosSelecionados.Add(SelecaoErrosCatalogo.RegistrarAplicacao(erro));
+		}
+	}
+
+	private async Task<(int? EscolaId, int? ProfessorId)> ResolverContextoSelecaoAsync(int atorId, int? escolaId)
+	{
+		var ator = await _context.Usuarios.SingleOrDefaultAsync(u => u.Id == atorId && u.Ativo);
+		if (ator == null || ator.Tipo is not (TipoUsuario.Administrador or TipoUsuario.Professor))
+			throw new UnauthorizedAccessException("Perfil sem permissÃƒÂ£o para selecionar erros.");
+
+		var escolas = _context.VinculosEscolares.Where(v => v.UsuarioId == atorId && v.Ativo && v.Escola.Ativa);
+		escolaId ??= await escolas.Select(v => (int?)v.EscolaId).FirstOrDefaultAsync();
+		if (!(ator.Tipo == TipoUsuario.Administrador && ator.AdministradorGeral) &&
+			(!escolaId.HasValue || !await escolas.AnyAsync(v => v.EscolaId == escolaId)))
+			throw new UnauthorizedAccessException("Ãƒâ€° necessÃƒÂ¡rio vÃƒÂ­nculo ativo na escola da seleÃƒÂ§ÃƒÂ£o.");
+
+		return (escolaId, ator.Tipo == TipoUsuario.Professor ? atorId : null);
+	}
+
+	private async Task<List<ErroCatalogo>> ObterNovosErrosAsync(IReadOnlyCollection<int> erroIds, int? escolaId, int? professorId)
+	{
+		if (erroIds.Count == 0)
+			return [];
+		var ids = erroIds.Distinct().ToArray();
+		var erros = await SelecaoErrosCatalogo.Disponiveis(_context, escolaId, professorId: professorId)
+			.Where(e => ids.Contains(e.Id)).ToListAsync();
+		if (erros.Count != ids.Length)
+			throw new InvalidOperationException("A seleÃƒÂ§ÃƒÂ£o contÃƒÂ©m erros inexistentes, arquivados ou fora do escopo.");
+		return erros;
+	}
+
+	private static List<ErroSelecionadoDto> MapearSelecao(Dominio.Entidades.Ditado ditado) => ditado.ErrosCatalogoSelecionados
+		.Select(e => e.ErroCatalogo).OrderBy(e => e.Id)
+		.Select(e => new ErroSelecionadoDto(e.Id, e.Codigo, e.Nome, e.Ativo, e.RegraClassificacao.HasValue)).ToList();
+
+	internal static async Task<bool> PodeAdministrarDitadoAsync(DitadoDbContext context,
+		Dominio.Entidades.Ditado ditado, int usuarioId, TipoUsuario? tipoUsuario)
+	{
+		if (ditado.EscolaSelecaoErrosId.HasValue)
+		{
+			if (tipoUsuario == TipoUsuario.Administrador &&
+				await context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral))
+				return true;
+			return (ditado.AutorId == usuarioId || tipoUsuario == TipoUsuario.Administrador) &&
+				await context.VinculosEscolares.AnyAsync(v => v.UsuarioId == usuarioId &&
+					v.EscolaId == ditado.EscolaSelecaoErrosId && v.Ativo && v.Escola.Ativa && v.Usuario.Ativo);
+		}
+		if (ditado.AutorId == usuarioId) return true;
+		if (tipoUsuario != TipoUsuario.Administrador) return false;
+		if (await context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral)) return true;
+		return await context.VinculosEscolares.AnyAsync(v => v.UsuarioId == usuarioId && v.Ativo && v.Escola.Ativa &&
+			((context.PublicacoesDitados.Any(p => p.DitadoId == ditado.Id && p.EscolaId == v.EscolaId)) ||
+			 (ditado.AutorId.HasValue && context.VinculosEscolares.Any(autorVinculo => autorVinculo.UsuarioId == ditado.AutorId.Value && autorVinculo.EscolaId == v.EscolaId && autorVinculo.Ativo && autorVinculo.Escola.Ativa))));
 	}
 
 	public async Task<bool> DeletarDitadoAsync(int ditadoId, int usuarioLogadoId, TipoUsuario tipoUsuarioLogado)
@@ -295,8 +588,8 @@ public class DitadoService
 		if (ditado == null)
 			return false;
 
-		if (tipoUsuarioLogado != TipoUsuario.Administrador && ditado.AutorId != usuarioLogadoId)
-			throw new InvalidOperationException("Apenas o autor do ditado ou um administrador podem excluí-lo.");
+		if (!await PodeAdministrarDitadoAsync(_context, ditado, usuarioLogadoId, tipoUsuarioLogado))
+			throw new InvalidOperationException("Apenas o autor do ditado ou um administrador podem excluÃ­-lo.");
 
 		_context.Ditados.Remove(ditado);
 		await _context.SaveChangesAsync();
@@ -313,10 +606,10 @@ public class DitadoService
 
 		foreach (Match match in regex.Matches(texto))
 		{
-			// Extrai o conteúdo dentro dos colchetes (pode ter espaços/pontuação)
+			// Extrai o conteÃ¯Â¿Â½do dentro dos colchetes (pode ter espaÃ¯Â¿Â½os/pontuaÃ¯Â¿Â½Ã¯Â¿Â½o)
 			var conteudoBruto = match.Groups[1].Value;
 
-			// Separa palavra limpa de prefixo/sufixo (espaços e pontuação)
+			// Separa palavra limpa de prefixo/sufixo (espaÃ¯Â¿Â½os e pontuaÃ¯Â¿Â½Ã¯Â¿Â½o)
 			var (prefixo, palavraLimpa, sufixo) = ExtrairPalavraComContexto(conteudoBruto);
 
 			// Adiciona texto ANTES da lacuna (incluindo o que estava antes dos colchetes + prefixo)
@@ -332,7 +625,7 @@ public class DitadoService
 				});
 			}
 
-			// Adiciona a LACUNA com apenas a palavra limpa (preserva maiúscula/minúscula original)
+			// Adiciona a LACUNA com apenas a palavra limpa (preserva maiÃ¯Â¿Â½scula/minÃ¯Â¿Â½scula original)
 			segmentos.Add(new DitadoSegmento
 			{
 				Ordem = ordem++,
@@ -340,13 +633,13 @@ public class DitadoService
 				Conteudo = palavraLimpa
 			});
 
-			// Atualiza índice
+			// Atualiza Ã¯Â¿Â½ndice
 			ultimoIndice = match.Index + match.Length;
 
-			// Se tem sufixo, ele será o início do próximo segmento de texto
+			// Se tem sufixo, ele serÃ¯Â¿Â½ o inÃ¯Â¿Â½cio do prÃ¯Â¿Â½ximo segmento de texto
 			if (!string.IsNullOrEmpty(sufixo))
 			{
-				// Guarda o sufixo para concatenar com o próximo texto
+				// Guarda o sufixo para concatenar com o prÃ¯Â¿Â½ximo texto
 				var proximoTextoInicio = ultimoIndice;
 				var proximoTextoFim = ultimoIndice < texto.Length ?
 					(regex.Match(texto, ultimoIndice).Success ? regex.Match(texto, ultimoIndice).Index : texto.Length)
@@ -366,7 +659,7 @@ public class DitadoService
 						Conteudo = textoComSufixo
 					});
 
-					// Atualiza índice para pular o texto já processado
+					// Atualiza Ã¯Â¿Â½ndice para pular o texto jÃ¯Â¿Â½ processado
 					ultimoIndice = proximoTextoFim;
 				}
 				else if (!string.IsNullOrEmpty(sufixo))
@@ -382,7 +675,7 @@ public class DitadoService
 			}
 		}
 
-		// Adiciona texto restante após a última lacuna
+		// Adiciona texto restante apÃ¯Â¿Â½s a Ã¯Â¿Â½ltima lacuna
 		if (ultimoIndice < texto.Length)
 		{
 			segmentos.Add(new DitadoSegmento
@@ -397,19 +690,19 @@ public class DitadoService
 	}
 
 	/// <summary>
-	/// Extrai a palavra limpa e separa prefixo/sufixo (espaços e pontuação).
-	/// Preserva a capitalização original da palavra.
+	/// Extrai a palavra limpa e separa prefixo/sufixo (espaÃ¯Â¿Â½os e pontuaÃ¯Â¿Â½Ã¯Â¿Â½o).
+	/// Preserva a capitalizaÃ¯Â¿Â½Ã¯Â¿Â½o original da palavra.
 	/// Exemplo: ", Gato. " > (", ", "Gato", ". ")
 	/// </summary>
 	private (string prefixo, string palavra, string sufixo) ExtrairPalavraComContexto(string conteudo)
 	{
 		// Regex que captura: (prefixo) (palavra) (sufixo)
-		// Prefixo: espaços e pontuação (incluindo ponto) no início
-		// Palavra: letras (com acentos), números, apóstrofo e hífen
-		// Sufixo: espaços e pontuação (incluindo ponto) no fim
+		// Prefixo: espaÃ¯Â¿Â½os e pontuaÃ¯Â¿Â½Ã¯Â¿Â½o (incluindo ponto) no inÃ¯Â¿Â½cio
+		// Palavra: letras (com acentos), nÃ¯Â¿Â½meros, apÃ¯Â¿Â½strofo e hÃ¯Â¿Â½fen
+		// Sufixo: espaÃ¯Â¿Â½os e pontuaÃ¯Â¿Â½Ã¯Â¿Â½o (incluindo ponto) no fim
 		var match = Regex.Match(
 			conteudo,
-			@"^([\s,\.;:!?\-—'""«»]*)([a-zA-ZáàâãäéèêëíìîïóòôõöúùûüçÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ'\-]+)([\s,\.;:!?\-—'""«»]*)$"
+			@"^([\s,\.;:!?\-Ã¯Â¿Â½'""Ã¯Â¿Â½Ã¯Â¿Â½]*)([a-zA-ZÃ¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½Ã¯Â¿Â½'\-]+)([\s,\.;:!?\-Ã¯Â¿Â½'""Ã¯Â¿Â½Ã¯Â¿Â½]*)$"
 		);
 
 		if (match.Success)
@@ -417,7 +710,7 @@ public class DitadoService
 			return (match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value);
 		}
 
-		// Fallback: Se não conseguiu fazer match, tenta pelo menos separar espaços
+		// Fallback: Se nÃ¯Â¿Â½o conseguiu fazer match, tenta pelo menos separar espaÃ¯Â¿Â½os
 		var trimmed = conteudo.Trim();
 		var prefixoEspacos = conteudo.Substring(0, conteudo.IndexOf(trimmed[0]));
 		var sufixoEspacos = conteudo.Substring(conteudo.LastIndexOf(trimmed[^1]) + 1);
@@ -431,225 +724,10 @@ public class DitadoService
 		return Convert.FromBase64String(base64Data);
 	}
 
-	private string NormalizarTexto(string texto)
+	private string NormalizarTextoParaComparacao(string texto)
 	{
-		// ignora maiúsculas/minúsculas
-		return texto.Trim().ToLowerInvariant();
+		// Capitalization is part of objective grading; only outer whitespace is ignored.
+		return texto.Trim();
 	}
 
-	private TipoErro IdentificarTipoErro(string resposta, string esperado)
-	{
-		var respostaNorm = NormalizarTexto(resposta);
-		var esperadoNorm = NormalizarTexto(esperado);
-		
-		// 1. Verifica omissão completa (resposta vazia)
-		if (string.IsNullOrWhiteSpace(respostaNorm))
-			return TipoErro.Omissao;
-
-		// 2. Se são iguais (acerto perfeito)
-		if (respostaNorm == esperadoNorm)
-			return TipoErro.Nenhum;
-
-		// 3. Criar versões sem acentos para comparações de estrutura
-		var respostaSemAcento = RemoverAcentos(respostaNorm);
-		var esperadoSemAcento = RemoverAcentos(esperadoNorm);
-
-		// === PRIORIDADE: ERROS DE ÚLTIMA LETRA ===
-		if (respostaSemAcento.Length >= 3 && esperadoSemAcento.Length >= 3)
-		{
-			var ultimaLetraResposta = respostaSemAcento[^1];
-			var ultimaLetraEsperado = esperadoSemAcento[^1];
-			var penultimaLetraResposta = respostaSemAcento.Length >= 2 ? respostaSemAcento[^2] : '\0';
-			var penultimaLetraEsperado = esperadoSemAcento.Length >= 2 ? esperadoSemAcento[^2] : '\0';
-
-			// A. Inversão (bola > boal)
-			if (respostaSemAcento.Length == esperadoSemAcento.Length &&
-				respostaSemAcento.Length >= 3 &&
-				ultimaLetraResposta == penultimaLetraEsperado &&
-				penultimaLetraResposta == ultimaLetraEsperado &&
-				respostaSemAcento[..^2] == esperadoSemAcento[..^2])
-			{
-				return TipoErro.InversaoFim;
-			}
-
-			// B. Supressão (gato > gat)
-			if (respostaSemAcento.Length == esperadoSemAcento.Length - 1 &&
-				respostaSemAcento == esperadoSemAcento[..^1])
-			{
-				return TipoErro.SupressaoFim;
-			}
-
-			// C. Confusão S/SS (três > tress)
-			if (respostaSemAcento.Length == esperadoSemAcento.Length + 1 &&
-				ultimaLetraResposta == 's' &&
-				penultimaLetraResposta == 's' &&
-				ultimaLetraEsperado == 's' &&
-				respostaSemAcento[..^2] == esperadoSemAcento[..^1])
-			{
-				return TipoErro.ConfusaoSSS;
-			}
-			if (respostaSemAcento.Length == esperadoSemAcento.Length - 1 &&
-				ultimaLetraResposta == 's' &&
-				ultimaLetraEsperado == 's' &&
-				penultimaLetraEsperado == 's' &&
-				respostaSemAcento[..^1] == esperadoSemAcento[..^2])
-			{
-				return TipoErro.ConfusaoSSS;
-			}
-
-			// D. H Final Indevido (alô > aloh)
-			// ANTES de Acréscimo genérico
-			if (respostaSemAcento.Length == esperadoSemAcento.Length + 1 &&
-				ultimaLetraResposta == 'h' &&
-				respostaSemAcento[..^1] == esperadoSemAcento)
-			{
-				return TipoErro.HFinalIndevido;
-			}
-
-			// E. Acréscimo (casa > casaa)
-			if (respostaSemAcento.Length == esperadoSemAcento.Length + 1 &&
-				esperadoSemAcento == respostaSemAcento[..^1])
-			{
-				return TipoErro.AcrescimoFim;
-			}
-
-			// F. Troca da última letra (bom > bon)
-			if (respostaSemAcento.Length == esperadoSemAcento.Length &&
-				ultimaLetraResposta != ultimaLetraEsperado &&
-				respostaSemAcento[..^1] == esperadoSemAcento[..^1])
-			{
-				// F.1. Confusão S/Z
-				if ((ultimaLetraResposta == 's' && ultimaLetraEsperado == 'z') ||
-					(ultimaLetraResposta == 'z' && ultimaLetraEsperado == 's'))
-				{
-					return TipoErro.ConfusaoSZ;
-				}
-
-				// F.2. Confusão S/X
-				if ((ultimaLetraResposta == 's' && ultimaLetraEsperado == 'x') ||
-					(ultimaLetraResposta == 'x' && ultimaLetraEsperado == 's'))
-				{
-					return TipoErro.ConfusaoSX;
-				}
-
-				// F.3. Confusão S/Ç
-				if ((ultimaLetraResposta == 's' && ultimaLetraEsperado == 'ç') ||
-					(ultimaLetraResposta == 'ç' && ultimaLetraEsperado == 's'))
-				{
-					return TipoErro.ConfusaoSC;
-				}
-
-				return TipoErro.TrocaFim;
-			}
-		}
-
-		// === ERROS DE PRIMEIRA LETRA (USAR VERSÕES SEM ACENTO) ===
-
-		// 3. Omissão de "H" inicial (ex: homem > omem)
-		if (esperadoSemAcento.Length > 0 && esperadoSemAcento[0] == 'h' &&
-			respostaSemAcento.Length > 0 && respostaSemAcento[0] != 'h' &&
-			esperadoSemAcento.Substring(1) == respostaSemAcento)
-		{
-			return TipoErro.IrregularidadeHInicio;
-		}
-
-		// 4. Acréscimo de "H" inicial (ex: ontem > hontem)
-		if (respostaSemAcento.Length > 0 && respostaSemAcento[0] == 'h' &&
-			esperadoSemAcento.Length > 0 && esperadoSemAcento[0] != 'h' &&
-			respostaSemAcento.Substring(1) == esperadoSemAcento)
-		{
-			return TipoErro.IrregularidadeHInicio;
-		}
-
-		// 5. Troca S/C iniciais antes de E/I
-		if (respostaSemAcento.Length > 1 && esperadoSemAcento.Length > 1)
-		{
-			var primeiraLetraResposta = respostaSemAcento[0];
-			var primeiraLetraEsperado = esperadoSemAcento[0];
-			var segundaLetraResposta = respostaSemAcento[1];
-			var segundaLetraEsperado = esperadoSemAcento[1];
-
-			if ((primeiraLetraResposta == 's' || primeiraLetraResposta == 'c') &&
-				(primeiraLetraEsperado == 's' || primeiraLetraEsperado == 'c') &&
-				primeiraLetraResposta != primeiraLetraEsperado &&
-				(segundaLetraResposta == 'e' || segundaLetraResposta == 'i') &&
-				segundaLetraResposta == segundaLetraEsperado &&
-				respostaSemAcento.Substring(1) == esperadoSemAcento.Substring(1))
-			{
-				return TipoErro.ContextualSCInicio;
-			}
-		}
-
-		// 6. Supressão da primeira letra (ex: teste > este)
-		if (respostaSemAcento.Length == esperadoSemAcento.Length - 1 &&
-			esperadoSemAcento.Substring(1) == respostaSemAcento)
-		{
-			return TipoErro.SupressaoInicio;
-		}
-
-		// 7. Acréscimo de letra inicial (ex: teste > oteste)
-		if (respostaSemAcento.Length == esperadoSemAcento.Length + 1 &&
-			respostaSemAcento.Substring(1) == esperadoSemAcento)
-		{
-			return TipoErro.AcrescimoInicio;
-		}
-
-		// 8. Troca da primeira letra (ex: teste > deste)
-		if (respostaSemAcento.Length == esperadoSemAcento.Length &&
-			respostaSemAcento.Length > 0 &&
-			respostaSemAcento[0] != esperadoSemAcento[0] &&
-			respostaSemAcento.Substring(1) == esperadoSemAcento.Substring(1))
-		{
-			return TipoErro.TrocaInicio;
-		}
-
-		// === VERIFICAÇÃO DE ACENTUAÇÃO (DEPOIS dos erros específicos!) ===
-		// Se sem acentos ficam iguais, o único erro é acentuação
-		if (respostaSemAcento == esperadoSemAcento)
-			return TipoErro.Acentuacao;
-
-		// === ERROS ORTOGRÁFICOS GENÉRICOS ===
-
-		// 9. Erro ortográfico puro (mesmo comprimento, letras diferentes)
-		if (respostaSemAcento.Length == esperadoSemAcento.Length)
-		{
-			int diferencas = 0;
-			for (int i = 0; i < respostaSemAcento.Length; i++)
-			{
-				if (respostaSemAcento[i] != esperadoSemAcento[i])
-					diferencas++;
-			}
-
-			if (diferencas > 0)
-				return TipoErro.Ortografico;
-		}
-
-		// 10. Diferença de comprimento
-		var diferencaComprimento = Math.Abs(respostaSemAcento.Length - esperadoSemAcento.Length);
-
-		if (diferencaComprimento <= 2)
-		{
-			var caracteresComuns = respostaSemAcento.Intersect(esperadoSemAcento).Count();
-			var tamanhoMenor = Math.Min(respostaSemAcento.Length, esperadoSemAcento.Length);
-
-			if (tamanhoMenor > 0 && (double)caracteresComuns / tamanhoMenor >= 0.7)
-				return TipoErro.Ortografico;
-		}
-
-		// 11. Grande diferença = omissão genérica
-		return TipoErro.Omissao;
-	}
-
-	private string RemoverAcentos(string texto)
-	{
-		var acentos = "áàâãäéèêëíìîïóòôõöúùûüçÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ";
-		var semAcentos = "aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOOUUUUC";
-
-		for (int i = 0; i < acentos.Length; i++)
-		{
-			texto = texto.Replace(acentos[i], semAcentos[i]);
-		}
-
-		return texto;
-	}
 }
