@@ -1,7 +1,8 @@
-﻿using Ditado.Aplicacao.DTOs;
+using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Ditado.API.Controllers;
 
@@ -12,10 +13,54 @@ namespace Ditado.API.Controllers;
 public class DitadosController : ControllerBase
 {
 	private readonly DitadoService _ditadoService;
+	private readonly VisibilidadeService _visibilidadeService;
 
-	public DitadosController(DitadoService ditadoService)
+	public DitadosController(DitadoService ditadoService, VisibilidadeService visibilidadeService)
 	{
 		_ditadoService = ditadoService;
+		_visibilidadeService = visibilidadeService;
+	}
+
+	/// <summary>Altera a visibilidade de um ditado existente.</summary>
+	/// <remarks>Valida todos os erros selecionados no novo nível e destino antes de alterar a publicação vigente.
+	/// Para mudar a seleção e a visibilidade no mesmo salvamento, use PUT /api/Ditados/{id}.</remarks>
+	/// <param name="id">ID do ditado.</param>
+	/// <param name="request">Nível de visibilidade, escola e turmas alvo quando aplicável.</param>
+	/// <response code="204">Publicação atualizada.</response>
+	/// <response code="400">Seleção incompatível, destino inválido ou publicação indisponível no escopo informado.</response>
+	/// <response code="401">Sessão ausente ou inválida.</response>
+	/// <response code="403">Perfil sem permissão.</response>
+	[HttpPost("{id}/visibilidade")]
+	[Authorize(Roles = "Administrador,Professor")]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
+	[ProducesResponseType(StatusCodes.Status400BadRequest)]
+	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+	[ProducesResponseType(StatusCodes.Status403Forbidden)]
+	public async Task<ActionResult> AlterarVisibilidade(int id, [FromBody] AlterarVisibilidadeRequest request)
+	{
+		try
+		{
+			var atorId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
+			await _visibilidadeService.PublicarDitadoAsync(id, request.Nivel, request.EscolaId, request.TurmaIds, atorId);
+			return NoContent();
+		}
+		catch (InvalidOperationException ex) { return BadRequest(new { mensagem = ex.Message }); }
+	}
+
+	[HttpPost("{id}/arquivar")]
+	[Authorize(Roles = "Administrador,Professor")]
+	public async Task<ActionResult> Arquivar(int id)
+	{
+		try { await _visibilidadeService.ArquivarDitadoAsync(id, int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0")); return NoContent(); }
+		catch (InvalidOperationException ex) { return BadRequest(new { mensagem = ex.Message }); }
+	}
+
+	[HttpPost("{id}/restaurar")]
+	[Authorize(Roles = "Administrador,Professor")]
+	public async Task<ActionResult> Restaurar(int id)
+	{
+		try { await _visibilidadeService.RestaurarDitadoAsync(id, int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0")); return NoContent(); }
+		catch (InvalidOperationException ex) { return BadRequest(new { mensagem = ex.Message }); }
 	}
 
 	/// <summary>
@@ -46,24 +91,37 @@ public class DitadosController : ControllerBase
 	/// - Mantenha pontuação e espaços fora dos colchetes
 	/// - O áudio deve ser o ditado completo (não apenas as palavras isoladas)
 	/// - Formatos de áudio recomendado: Opus
+	/// - Envie `erroCatalogoIds` com pelo menos um ID de erro ativo acessível no contexto escolar.
+	/// - Para publicar na criação, envie `visibilidade` com nível, escola e turmas alvo quando aplicável.
+	///   Exemplo de publicação pública: `"visibilidade": { "nivel": 1, "turmaIds": [] }`.
+	/// - Todos os erros precisam ter visibilidade igual ou mais ampla e cobrir a escola ou todas as turmas alvo.
+	/// - Ao omitir `visibilidade`, o ditado é salvo sem publicação.
 	/// </remarks>
 	/// <param name="request">Dados do ditado a ser criado</param>
 	/// <returns>Ditado criado</returns>
 	/// <response code="201">Ditado criado com sucesso</response>
-	/// <response code="400">Dados inválidos (texto vazio, áudio inválido, etc.)</response>
+	/// <response code="400">Dados inválidos, seleção vazia ou erro incompatível com a visibilidade ou destino.</response>
 	/// <response code="401">Não autenticado</response>
 	/// <response code="403">Sem permissão (apenas Admin e Professor)</response>
+	/// <response code="409">A seleção foi registrada em outra operação simultânea. Tente salvar novamente.</response>
 	[HttpPost]
 	[Authorize(Roles = "Administrador,Professor")]
 	[ProducesResponseType(typeof(DitadoResponse), StatusCodes.Status201Created)]
 	[ProducesResponseType(StatusCodes.Status400BadRequest)]
 	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
+	[ProducesResponseType(StatusCodes.Status409Conflict)]
 	public async Task<ActionResult<DitadoResponse>> CriarDitado([FromBody] CriarDitadoRequest request)
 	{
 		var usuarioId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
-		var resultado = await _ditadoService.CriarDitadoAsync(request, usuarioId);
-		return CreatedAtAction(nameof(ObterDitadoParaRealizar), new { id = resultado.Id }, resultado);
+		try
+		{
+			var resultado = await _ditadoService.CriarDitadoAsync(request, usuarioId);
+			return CreatedAtAction(nameof(ObterDitadoParaRealizar), new { id = resultado.Id }, resultado);
+		}
+		catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { mensagem = ex.Message }); }
+		catch (InvalidOperationException ex) { return BadRequest(new { mensagem = ex.Message }); }
+		catch (DbUpdateConcurrencyException) { return Conflict(new { mensagem = "A seleção mudou durante a gravação. Tente novamente." }); }
 	}
 
 	/// <summary>
@@ -96,7 +154,9 @@ public class DitadosController : ControllerBase
 	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 	public async Task<ActionResult<List<DitadoResponse>>> ListarDitados()
 	{
-		var ditados = await _ditadoService.ListarDitadosAsync();
+		var usuarioId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
+		var tipoUsuario = Enum.Parse<Dominio.Enums.TipoUsuario>(User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Aluno");
+		var ditados = await _ditadoService.ListarDitadosAsync(usuarioId, tipoUsuario);
 		return Ok(ditados);
 	}
 
@@ -150,8 +210,42 @@ public class DitadosController : ControllerBase
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
 	public async Task<ActionResult<DitadoParaRealizarResponse>> ObterDitadoParaRealizar(int id)
 	{
-		var ditado = await _ditadoService.ObterDitadoParaRealizarAsync(id);
+		var usuarioId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
+		var tipoUsuario = Enum.Parse<Dominio.Enums.TipoUsuario>(User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Aluno");
+		var ditado = await _ditadoService.ObterDitadoParaRealizarAsync(id, usuarioId, tipoUsuario);
 
+		if (ditado == null)
+			return NotFound(new { mensagem = "Ditado não encontrado." });
+
+		return Ok(ditado);
+	}
+
+	/// <summary>
+	/// Obtém os detalhes completos de um ditado, incluindo o conteúdo das lacunas.
+	/// </summary>
+	/// <remarks>
+	/// Disponível somente para professores e administradores. O conteúdo esperado das lacunas
+	/// não é retornado ao aluno; para realização, use o endpoint /realizar, que as mantém ocultas.
+	/// A visualização exige autoria, permissão global ou publicação vigente acessível no escopo do usuário.
+	/// Quem pode administrar recebe também os erros selecionados e o indicador de respostas.
+	/// </remarks>
+	/// <param name="id">ID do ditado</param>
+	/// <returns>Metadados, áudio e segmentos completos do ditado</returns>
+	/// <response code="200">Ditado encontrado</response>
+	/// <response code="401">Não autenticado</response>
+	/// <response code="403">Perfil sem permissão para visualizar o gabarito</response>
+	/// <response code="404">Ditado inexistente, inativo ou fora do escopo do usuário</response>
+	[HttpGet("{id}/visualizar")]
+	[Authorize(Roles = "Administrador,Professor")]
+	[ProducesResponseType(typeof(DitadoCompletoDto), StatusCodes.Status200OK)]
+	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+	[ProducesResponseType(StatusCodes.Status403Forbidden)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
+	public async Task<ActionResult<DitadoCompletoDto>> ObterDitadoCompleto(int id)
+	{
+			var usuarioId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
+			var tipoUsuario = Enum.Parse<Dominio.Enums.TipoUsuario>(User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Aluno");
+			var ditado = await _ditadoService.ObterDitadoCompletoPorIdAsync(id, usuarioId, tipoUsuario);
 		if (ditado == null)
 			return NotFound(new { mensagem = "Ditado não encontrado." });
 
@@ -162,7 +256,11 @@ public class DitadosController : ControllerBase
 	/// Submete as respostas de um ditado
 	/// </summary>
 	/// <remarks>
-	/// Após o aluno preencher todas as lacunas, este endpoint:
+	/// A submissão registra todas as lacunas apresentadas, inclusive as omitidas.
+	/// O aluno recebe o identificador do ditado, nota, gabarito, a própria escrita e dicas disponíveis por lacuna.
+	/// errosIdentificados lista os nomes dos erros confirmados que já estão disponíveis.
+	/// Quando houver dicas em preparação, a tentativa pode ser consultada em GET /api/Alunos/tentativas/{tentativaId}/resultado.
+	/// Etapas da correção:
 	/// 1. Recebe as respostas do aluno (apenas para os segmentos tipo "Lacuna")
 	/// 2. Compara com as respostas esperadas (palavras que estavam entre colchetes)
 	/// 3. Classifica os erros
@@ -194,10 +292,11 @@ public class DitadosController : ControllerBase
 	///        ]
 	///     }
 	///     
-	/// **Exemplo de resposta:**
+	/// **Exemplo de resposta para Aluno:**
 	/// 
 	///     {
 	///        "respostaDitadoId": 15,
+	///        "ditadoId": 4,
 	///        "nota": 50.0,
 	///        "totalLacunas": 2,
 	///        "acertos": 1,
@@ -205,19 +304,21 @@ public class DitadosController : ControllerBase
 	///        "detalhes": [
 	///           {
 	///              "segmentoId": 2,
-	///              "ordem": 2,
 	///              "respostaFornecida": "cachoro",
 	///              "respostaEsperada": "cachorro",
+	///              "respostaAusente": false,
 	///              "correto": false,
-	///              "tipoErro": "Ortografico"
+	///              "estadoDica": null,
+	///              "dicas": ["Entre duas vogais, escreva RR para o som forte do R."]
 	///           },
 	///           {
 	///              "segmentoId": 4,
-	///              "ordem": 4,
 	///              "respostaFornecida": "gata",
 	///              "respostaEsperada": "gata",
+	///              "respostaAusente": false,
 	///              "correto": true,
-	///              "tipoErro": null
+	///              "estadoDica": "Aguardando",
+	///              "dicas": []
 	///           }
 	///        ]
 	///     }
@@ -226,7 +327,10 @@ public class DitadosController : ControllerBase
 	/// - Apenas segmentos tipo "Lacuna" precisam ser enviados
 	/// - Segmentos tipo "TextoFixo" serão ignorados
 	/// - A ordem das respostas não importa (usa `segmentoId` para mapear)
-	/// - Se uma lacuna não for enviada, conta como "Omissão"
+	/// - A classificação por código usa os vínculos programados da seleção. A nota continua objetiva.
+	/// - Professor e Administrador recebem o resultado detalhado das submissões de teste, com classificações e categoriaPedagogica.
+	/// - Em novas tentativas de ditados legados sem seleção, uma resposta incorreta fica não classificada e revisável.
+	/// - Ditado com seleção exige participação vigente ou permissão administrativa sobre o ditado.
 	/// </remarks>
 	/// <param name="id">ID do ditado</param>
 	/// <param name="request">Respostas do aluno (apenas para lacunas)</param>
@@ -235,18 +339,20 @@ public class DitadosController : ControllerBase
 	/// <response code="400">Dados inválidos (segmento não existe, etc.)</response>
 	/// <response code="401">Não autenticado</response>
 	/// <response code="403">Aluno tentando submeter ditado não atribuído à sua turma</response>
-	/// <response code="404">Ditado não encontrado</response>
+	/// <response code="404">Ditado inexistente ou participação indisponível para a submissão.</response>
 	[HttpPost("{id}/submeter")]
 	[Authorize(Roles = "Administrador,Professor,Aluno")]
-	[ProducesResponseType(typeof(ResultadoDitadoResponse), StatusCodes.Status200OK)]
+	[ProducesResponseType(typeof(ResultadoAlunoResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status400BadRequest)]
 	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
-	public async Task<ActionResult<ResultadoDitadoResponse>> SubmeterResposta(int id, [FromBody] SubmeterRespostaRequest request)
+	public async Task<IActionResult> SubmeterResposta(int id, [FromBody] SubmeterRespostaRequest request)
 	{
 		var alunoId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
-		var resultado = await _ditadoService.SubmeterRespostaAsync(id, request, alunoId);
+		object? resultado = User.IsInRole("Aluno")
+			? await _ditadoService.SubmeterRespostaAlunoAsync(id, request, alunoId)
+			: await _ditadoService.SubmeterRespostaAsync(id, request, alunoId);
 
 		if (resultado == null)
 			return NotFound(new { mensagem = "Ditado não encontrado." });
@@ -258,8 +364,10 @@ public class DitadosController : ControllerBase
 	/// Atualiza um ditado
 	/// </summary>
 	/// <remarks>
-	/// Permite atualizar informações do ditado, incluindo suas categorias.
-	/// Apenas Administradores e Professores podem atualizar.
+	/// Permite atualizar informações e categorias. Omitir `erroCatalogoIds` preserva a seleção.
+	/// Uma seleção informada exige ao menos um ID válido e pode ser alterada antes da primeira resposta.
+	/// Apenas Administradores e Professores podem atualizar recursos dentro do próprio escopo escolar;
+	/// Administrador Geral possui escopo global e o professor pode atualizar o próprio ditado.
 	/// 
 	/// **Exemplo de requisição:**
 	/// 
@@ -272,13 +380,14 @@ public class DitadosController : ControllerBase
 	///     }
 	/// </remarks>
 	/// <param name="id">ID do ditado</param>
-	/// <param name="request">Dados atualizados</param>
+	/// <param name="request">Dados atualizados. Envie visibilidade e, se precisar mudar a seleção, erroCatalogoIds no mesmo corpo.</param>
 	/// <returns>Ditado atualizado</returns>
 	/// <response code="200">Ditado atualizado com sucesso</response>
-	/// <response code="400">Dados inválidos</response>
+	/// <response code="400">Dados ou seleção incompatíveis com a publicação vigente ou escolhida.</response>
 	/// <response code="401">Não autenticado</response>
 	/// <response code="403">Sem permissão (apenas Admin e Professor)</response>
 	/// <response code="404">Ditado não encontrado</response>
+	/// <response code="409">A seleção foi registrada em outra operação simultânea. Tente salvar novamente.</response>
 	[HttpPut("{id}")]
 	[Authorize(Roles = "Administrador,Professor")]
 	[ProducesResponseType(typeof(DitadoResponse), StatusCodes.Status200OK)]
@@ -286,16 +395,27 @@ public class DitadosController : ControllerBase
 	[ProducesResponseType(StatusCodes.Status401Unauthorized)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
+	[ProducesResponseType(StatusCodes.Status409Conflict)]
 	public async Task<ActionResult<DitadoResponse>> AtualizarDitado(int id, [FromBody] AtualizarDitadoRequest request)
 	{
 		try
 		{
-			var ditado = await _ditadoService.AtualizarDitadoAsync(id, request);
+			var usuarioId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
+			var tipoUsuario = Enum.Parse<Dominio.Enums.TipoUsuario>(User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Aluno");
+			var ditado = await _ditadoService.AtualizarDitadoAsync(id, request, usuarioId, tipoUsuario);
 
 			if (ditado == null)
 				return NotFound(new { mensagem = "Ditado não encontrado." });
 
 			return Ok(ditado);
+		}
+		catch (UnauthorizedAccessException ex)
+		{
+			return StatusCode(StatusCodes.Status403Forbidden, new { mensagem = ex.Message });
+		}
+		catch (DbUpdateConcurrencyException)
+		{
+			return Conflict(new { mensagem = "A seleção mudou durante a gravação. Tente novamente." });
 		}
 		catch (InvalidOperationException ex)
 		{
@@ -310,7 +430,8 @@ public class DitadosController : ControllerBase
 	/// Remove um ditado do sistema de forma irreversível.
 	/// 
 	/// **Permissões:**
-	/// - **Administrador**: Pode excluir qualquer ditado
+	/// - **Administrador Geral**: Pode excluir qualquer ditado
+	/// - **Administrador da Escola**: Pode excluir ditados da própria escola
 	/// - **Professor**: Pode excluir apenas ditados que ele mesmo criou
 	/// - **Aluno**: Não pode excluir ditados
 	/// 

@@ -56,7 +56,7 @@ public class CategoriaServiceTests : IDisposable
 			() => _service.CriarCategoriaAsync(request)
 		);
 
-		Assert.Equal("Nome da categoria È obrigatÛrio.", exception.Message);
+		Assert.Equal("Nome da categoria √© obrigat√≥rio.", exception.Message);
 	}
 
 	[Fact]
@@ -73,7 +73,7 @@ public class CategoriaServiceTests : IDisposable
 			() => _service.CriarCategoriaAsync(request)
 		);
 
-		Assert.Equal("J· existe uma categoria com este nome.", exception.Message);
+		Assert.Equal("J√° existe uma categoria com este nome.", exception.Message);
 	}
 
 	[Fact]
@@ -90,7 +90,7 @@ public class CategoriaServiceTests : IDisposable
 			() => _service.CriarCategoriaAsync(request)
 		);
 
-		Assert.Equal("J· existe uma categoria com este nome.", exception.Message);
+		Assert.Equal("J√° existe uma categoria com este nome.", exception.Message);
 	}
 
 	[Fact]
@@ -98,8 +98,8 @@ public class CategoriaServiceTests : IDisposable
 	{
 		// Arrange
 		_context.Categorias.AddRange(
-			new Categoria { Nome = "PontuaÁ„o" },
-			new Categoria { Nome = "AcentuaÁ„o" },
+			new Categoria { Nome = "Pontua√ß√£o" },
+			new Categoria { Nome = "Acentua√ß√£o" },
 			new Categoria { Nome = "Ortografia" }
 		);
 		await _context.SaveChangesAsync();
@@ -109,9 +109,9 @@ public class CategoriaServiceTests : IDisposable
 
 		// Assert
 		Assert.Equal(3, resultado.Count);
-		Assert.Equal("AcentuaÁ„o", resultado[0].Nome); // Ordem alfabÈtica
+		Assert.Equal("Acentua√ß√£o", resultado[0].Nome); // Ordem alfab√©tica
 		Assert.Equal("Ortografia", resultado[1].Nome);
-		Assert.Equal("PontuaÁ„o", resultado[2].Nome);
+		Assert.Equal("Pontua√ß√£o", resultado[2].Nome);
 	}
 
 	[Fact]
@@ -148,14 +148,14 @@ public class CategoriaServiceTests : IDisposable
 		_context.Categorias.Add(categoria);
 		await _context.SaveChangesAsync();
 
-		var request = new AtualizarCategoriaRequest { Nome = "Ortografia AvanÁada" };
+		var request = new AtualizarCategoriaRequest { Nome = "Ortografia Avan√ßada" };
 
 		// Act
 		var resultado = await _service.AtualizarCategoriaAsync(categoria.Id, request);
 
 		// Assert
 		Assert.NotNull(resultado);
-		Assert.Equal("Ortografia AvanÁada", resultado.Nome);
+		Assert.Equal("Ortografia Avan√ßada", resultado.Nome);
 	}
 
 	[Fact]
@@ -164,11 +164,11 @@ public class CategoriaServiceTests : IDisposable
 		// Arrange
 		_context.Categorias.AddRange(
 			new Categoria { Nome = "Ortografia" },
-			new Categoria { Nome = "PontuaÁ„o" }
+			new Categoria { Nome = "Pontua√ß√£o" }
 		);
 		await _context.SaveChangesAsync();
 
-		var categoriaParaAtualizar = await _context.Categorias.FirstAsync(c => c.Nome == "PontuaÁ„o");
+		var categoriaParaAtualizar = await _context.Categorias.FirstAsync(c => c.Nome == "Pontua√ß√£o");
 		var request = new AtualizarCategoriaRequest { Nome = "Ortografia" };
 
 		// Act & Assert
@@ -176,7 +176,7 @@ public class CategoriaServiceTests : IDisposable
 			() => _service.AtualizarCategoriaAsync(categoriaParaAtualizar.Id, request)
 		);
 
-		Assert.Equal("J· existe outra categoria com este nome.", exception.Message);
+		Assert.Equal("J√° existe outra categoria com este nome.", exception.Message);
 	}
 
 	[Fact]
@@ -259,7 +259,7 @@ public class CategoriaServiceTests : IDisposable
 			() => _service.ValidarCategoriasAsync(ids)
 		);
 
-		Assert.Contains("Categorias n„o encontradas: 999", exception.Message);
+		Assert.Contains("Categorias n√£o encontradas: 999", exception.Message);
 	}
 
 	[Fact]

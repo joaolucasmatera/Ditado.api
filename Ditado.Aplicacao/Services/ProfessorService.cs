@@ -1,12 +1,14 @@
+using Ditado.Aplicacao.DTOs;
 using Ditado.Aplicacao.DTOs.Professores;
 using Ditado.Dominio.Enums;
+using Ditado.Dominio.Entidades;
 using Ditado.Dominio.Extensions;
 using Ditado.Infra.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace Ditado.Aplicacao.Services;
 
-public class ProfessorService
+public partial class ProfessorService
 {
     private readonly DitadoDbContext _context;
 
@@ -15,23 +17,59 @@ public class ProfessorService
         _context = context;
     }
 
+    private IQueryable<Turma> TurmasDoProfessor(int professorId) =>
+        _context.Turmas.Where(t =>
+            (t.ProfessorResponsavelId == professorId && t.ProfessorResponsavel.Ativo && t.EscolaId == null) ||
+            (t.EscolaId != null && t.Escola!.Ativa &&
+             (t.ProfessorResponsavelId == professorId || t.Coprofessores.Any(p => p.Id == professorId)) &&
+             _context.VinculosEscolares.Any(v => v.UsuarioId == professorId && v.Usuario.Ativo &&
+                 v.EscolaId == t.EscolaId && v.Ativo &&
+                 (v.Papel == PapelEscolar.Professor || v.Papel == PapelEscolar.Administrador))));
+
+    private IQueryable<RespostaDitado> TentativasDaTurma(int turmaId, int ditadoId, int? escolaId) =>
+        _context.RespostaDitados.Where(r => r.DitadoId == ditadoId && r.Aluno.Tipo == TipoUsuario.Aluno &&
+            (r.EscolaId == null || r.EscolaId == escolaId) &&
+            (r.AplicacaoDitadoId != null
+                ? r.AplicacaoDitado!.TurmaId == turmaId && r.AplicacaoDitado.DitadoId == ditadoId &&
+                  r.AplicacaoDitado.EscolaId == escolaId &&
+                  r.AplicacaoDitado.Participacoes.Any(p => p.AlunoId == r.AlunoId) &&
+                  r.Aluno.VinculosEscolares.Any(v => v.EscolaId == escolaId && v.Papel == PapelEscolar.Aluno)
+                : r.Aluno.TurmasComoAluno.Any(t => t.Id == turmaId) &&
+                  (escolaId == null || r.Aluno.VinculosEscolares.Any(v =>
+                      v.EscolaId == escolaId && v.Papel == PapelEscolar.Aluno && v.Ativo)) &&
+                  _context.TurmaDitados.Any(td => td.TurmaId == turmaId && td.DitadoId == ditadoId &&
+                      td.DataAtribuicao <= r.DataRealizacao) &&
+                  // Sem AplicacaoDitadoId, a data e a escola precisam identificar uma Ãºnica atribuiÃ§Ã£o legada.
+                  !_context.TurmaDitados.Any(td => td.TurmaId != turmaId && td.DitadoId == ditadoId &&
+                      td.DataAtribuicao <= r.DataRealizacao &&
+                      (r.EscolaId == null || td.Turma.EscolaId == null || td.Turma.EscolaId == r.EscolaId))));
+
+    public async Task<List<TentativaAlunoProfessorDto>?> ListarTentativasAlunoAsync(int turmaId, int ditadoId,
+        int alunoId, int professorId)
+    {
+        var turma = await TurmasDoProfessor(professorId).AsNoTracking().SingleOrDefaultAsync(t => t.Id == turmaId);
+        if (turma is null) return null;
+
+        var tentativas = await ResultadoTentativa.ComDetalhes(TentativasDaTurma(turmaId, ditadoId, turma.EscolaId)
+                .AsNoTracking().Where(r => r.AlunoId == alunoId))
+            .OrderByDescending(r => r.DataRealizacao).ThenByDescending(r => r.Id).ToListAsync();
+
+        return tentativas.Count == 0 ? null : tentativas
+            .Select(r => new TentativaAlunoProfessorDto(r.DataRealizacao,
+                ResultadoTentativa.Mapear(r, incluirModeloLlm: true))).ToList();
+    }
+
     /// <summary>
-    /// Lista todos os ditados atribuídos pelo professor logado
+    /// Lista todos os ditados atribuï¿½dos pelo professor logado
     /// </summary>
     public async Task<List<DitadoAtribuidoResumoDto>> ListarMeusDitadosAtribuidosAsync(int professorId)
     {
         var agora = DateTime.UtcNow;
 
         // Buscar turmas do professor
-        var turmasIds = await _context.Turmas
-            .Where(t => t.ProfessorResponsavelId == professorId)
-            .Select(t => t.Id)
-            .ToListAsync();
+        var turmasIds = TurmasDoProfessor(professorId).Select(t => t.Id);
 
-        if (!turmasIds.Any())
-            return new List<DitadoAtribuidoResumoDto>();
-
-        // Buscar atribuições de ditados
+        // Buscar atribuiï¿½ï¿½es de ditados
         var atribuicoes = await _context.TurmaDitados
             .Where(td => turmasIds.Contains(td.TurmaId))
             .Include(td => td.Turma)
@@ -49,12 +87,11 @@ public class ProfessorService
                 .Where(u => u.TurmasComoAluno.Any(t => t.Id == atribuicao.TurmaId))
                 .CountAsync();
 
-            // Buscar APENAS primeira tentativa de cada aluno
-            var primeiraTentativaPorAluno = await _context.RespostaDitados
-                .Where(r => r.DitadoId == atribuicao.DitadoId)
-                .Where(r => r.Aluno.TurmasComoAluno.Any(t => t.Id == atribuicao.TurmaId))
+            // O relatÃ³rio principal usa o melhor resultado de cada aluno.
+            var primeiraTentativaPorAluno = await TentativasDaTurma(
+                    atribuicao.TurmaId, atribuicao.DitadoId, atribuicao.Turma.EscolaId)
                 .GroupBy(r => r.AlunoId)
-                .Select(g => g.OrderBy(r => r.DataRealizacao).First())
+                .Select(g => g.OrderByDescending(r => r.Nota).ThenBy(r => r.DataRealizacao).First())
                 .ToListAsync();
 
             var alunosQueFizeram = primeiraTentativaPorAluno.Count;
@@ -88,71 +125,128 @@ public class ProfessorService
             });
         }
 
-        // Ordenar por data limite ASC (vencidos primeiro, depois os próximos)
+        // Adaptador de transiÃ§Ã£o: aplicaÃ§Ãµes novas sÃ£o lidas junto do legado,
+        // sem duplicar gravaÃ§Ãµes nem perder atribuiÃ§Ãµes recÃ©m-criadas.
+        var aplicacoes = await _context.AplicacoesDitados
+            .Where(a => turmasIds.Contains(a.TurmaId) && a.EscolaId == a.Turma.EscolaId && a.Ativa)
+            .Include(a => a.Turma)
+            .Include(a => a.Ditado)
+            .ThenInclude(d => d.DitadoCategorias)
+            .ThenInclude(dc => dc.Categoria)
+            .ToListAsync();
+
+        foreach (var aplicacao in aplicacoes.Where(a => resultado.All(r => r.TurmaId != a.TurmaId || r.DitadoId != a.DitadoId)))
+        {
+            var alunoIds = await _context.ParticipacoesAplicacoes
+                .Where(p => p.AplicacaoDitadoId == aplicacao.Id && !p.RevogadaEm.HasValue)
+                .Select(p => p.AlunoId)
+                .ToListAsync();
+            var primeiras = await _context.RespostaDitados
+                .Where(r => r.AplicacaoDitadoId == aplicacao.Id && alunoIds.Contains(r.AlunoId))
+                .GroupBy(r => r.AlunoId)
+                .Select(g => g.OrderByDescending(r => r.Nota).ThenBy(r => r.DataRealizacao).First())
+                .ToListAsync();
+            var dataLimite = aplicacao.DataLimite ?? DateTime.MaxValue;
+            resultado.Add(new DitadoAtribuidoResumoDto
+            {
+                TurmaId = aplicacao.TurmaId,
+                TurmaNome = aplicacao.Turma.Nome,
+                Serie = aplicacao.Turma.Serie,
+                AnoLetivo = aplicacao.Turma.AnoLetivo,
+                DitadoId = aplicacao.DitadoId,
+                DitadoTitulo = aplicacao.Ditado.Titulo,
+                DitadoDescricao = aplicacao.Ditado.Descricao,
+                Categorias = aplicacao.Ditado.DitadoCategorias.Select(dc => dc.Categoria.Nome).ToList(),
+                DataAtribuicao = aplicacao.DataAtribuicao,
+                DataLimite = dataLimite,
+                Vencido = agora > dataLimite,
+                TotalAlunos = alunoIds.Count,
+                AlunosQueFizeram = primeiras.Count,
+                PercentualConclusao = alunoIds.Count > 0 ? Math.Round((decimal)primeiras.Count / alunoIds.Count * 100, 2) : 0,
+                NotaMedia = primeiras.Count > 0 ? Math.Round(primeiras.Average(r => r.Nota), 2) : null
+            });
+        }
+
         return resultado.OrderBy(r => r.DataLimite).ToList();
     }
 
     /// <summary>
-    /// Obtém detalhes de um ditado atribuído a uma turma
+    /// Obtï¿½m detalhes de um ditado atribuï¿½do a uma turma
     /// </summary>
     public async Task<DitadoAtribuidoDetalheDto?> ObterDetalhesAtribuicaoAsync(int turmaId, int ditadoId, int professorId)
     {
         // Verificar se a turma pertence ao professor
-        var turma = await _context.Turmas
-            .Include(t => t.Alunos)
-            .FirstOrDefaultAsync(t => t.Id == turmaId && t.ProfessorResponsavelId == professorId);
+        var turma = await TurmasDoProfessor(professorId).FirstOrDefaultAsync(t => t.Id == turmaId);
 
         if (turma == null)
             return null;
 
-        // Buscar atribuição com segmentos do ditado
+        // Buscar atribuiï¿½ï¿½o com segmentos do ditado
         var atribuicao = await _context.TurmaDitados
             .Include(td => td.Ditado)
             .ThenInclude(d => d.Segmentos)
             .FirstOrDefaultAsync(td => td.TurmaId == turmaId && td.DitadoId == ditadoId);
+        var possuiAtribuicaoLegada = atribuicao != null;
+
+        var aplicacaoNova = await _context.AplicacoesDitados
+            .Include(a => a.Ditado)
+            .ThenInclude(d => d.Segmentos)
+            .Where(a => a.TurmaId == turmaId && a.DitadoId == ditadoId && a.EscolaId == turma.EscolaId)
+            .OrderByDescending(a => a.Ativa).ThenByDescending(a => a.DataAtribuicao).ThenByDescending(a => a.Id)
+            .FirstOrDefaultAsync();
+
+        if (atribuicao == null && aplicacaoNova != null)
+        {
+            atribuicao = new TurmaDitado
+            {
+                TurmaId = aplicacaoNova.TurmaId,
+                DitadoId = aplicacaoNova.DitadoId,
+                DataAtribuicao = aplicacaoNova.DataAtribuicao,
+                DataLimite = aplicacaoNova.DataLimite ?? DateTime.MaxValue,
+                Turma = turma,
+                Ditado = aplicacaoNova.Ditado
+            };
+        }
 
         if (atribuicao == null)
             return null;
 
-        // Buscar todos os alunos da turma
-        var alunosDaTurma = await _context.Usuarios
-            .Where(u => u.TurmasComoAluno.Any(t => t.Id == turmaId))
+        // O relatÃ³rio principal usa o melhor resultado de cada aluno.
+        var consultaTentativas = TentativasDaTurma(turmaId, ditadoId, turma.EscolaId);
+        var aplicacaoId = aplicacaoNova?.Id;
+        var alunosDaTurma = await _context.Usuarios.Where(u => u.Tipo == TipoUsuario.Aluno &&
+            (consultaTentativas.Any(r => r.AlunoId == u.Id) ||
+             ((turma.EscolaId == null || u.VinculosEscolares.Any(v =>
+                  v.EscolaId == turma.EscolaId && v.Papel == PapelEscolar.Aluno && v.Ativo)) &&
+                (possuiAtribuicaoLegada
+                    ? u.TurmasComoAluno.Any(t => t.Id == turmaId)
+                    : _context.ParticipacoesAplicacoes.Any(p =>
+                        p.AplicacaoDitadoId == aplicacaoId && p.AlunoId == u.Id && !p.RevogadaEm.HasValue)))))
             .ToListAsync();
 
-        // Buscar APENAS primeira tentativa de cada aluno
-        var primeiraTentativas = await _context.RespostaDitados
-            .Where(r => r.DitadoId == ditadoId)
-            .Where(r => alunosDaTurma.Select(a => a.Id).Contains(r.AlunoId))
-            .Include(r => r.RespostasSegmentos)
-            .ThenInclude(rs => rs.Segmento)
+        var melhoresTentativas = await ResultadoTentativa.ComDetalhes(consultaTentativas)
             .GroupBy(r => r.AlunoId)
-            .Select(g => g.OrderBy(r => r.DataRealizacao).First())
+            .Select(g => g.OrderByDescending(r => r.Nota).ThenBy(r => r.DataRealizacao).ThenBy(r => r.Id).First())
             .ToListAsync();
 
-        var primeiraTentativasPorAluno = primeiraTentativas.ToDictionary(r => r.AlunoId);
+        var melhoresPorAluno = melhoresTentativas.ToDictionary(r => r.AlunoId);
+        var numeroTentativasPorAluno = await consultaTentativas
+            .GroupBy(r => r.AlunoId)
+            .Select(g => new { AlunoId = g.Key, Total = g.Count() })
+            .ToDictionaryAsync(g => g.AlunoId, g => g.Total);
+        var classificacoes = melhoresTentativas.SelectMany(r => r.RespostasSegmentos
+            .Select(s => new { r.AlunoId, Segmento = s, Erros = ObterErros(s) })).ToArray();
+        var errosPorAluno = classificacoes.ToLookup(r => r.AlunoId);
+        var semClassificacao = classificacoes.Where(r => !r.Segmento.Correto && r.Erros.Count == 0).ToArray();
 
         // Montar lista de alunos
         var alunosResultado = new List<AlunoResultadoDto>();
 
         foreach (var aluno in alunosDaTurma)
         {
-            var fez = primeiraTentativasPorAluno.ContainsKey(aluno.Id);
-            var resposta = fez ? primeiraTentativasPorAluno[aluno.Id] : null;
-
-            string? erroMaisComum = null;
-            if (resposta != null)
-            {
-                var erros = resposta.RespostasSegmentos
-                    .Where(rs => !rs.Correto && rs.TipoErro.HasValue)
-                    .GroupBy(rs => rs.TipoErro!.Value)
-                    .OrderByDescending(g => g.Count())
-                    .FirstOrDefault();
-
-                if (erros != null)
-                {
-                    erroMaisComum = erros.Key.ObterDescricao();
-                }
-            }
+            var fez = melhoresPorAluno.TryGetValue(aluno.Id, out var resposta);
+            var erroMaisComum = AgruparErros(errosPorAluno[aluno.Id].SelectMany(r => r.Erros))
+                .FirstOrDefault()?.Descricao;
 
             alunosResultado.Add(new AlunoResultadoDto
             {
@@ -162,39 +256,34 @@ public class ProfessorService
                 Fez = fez,
                 DataEntrega = resposta?.DataRealizacao,
                 Nota = resposta != null ? Math.Round(resposta.Nota, 2) : null,
+                NumeroTentativas = numeroTentativasPorAluno.GetValueOrDefault(aluno.Id),
                 ErroMaisComum = erroMaisComum,
                 Atrasado = resposta != null && resposta.DataRealizacao > atribuicao.DataLimite
             });
         }
 
-        // Calcular erros por tipo (agregando toda a turma, só primeira tentativa)
-        var todosErros = primeiraTentativas
-            .SelectMany(r => r.RespostasSegmentos)
-            .Where(rs => !rs.Correto && rs.TipoErro.HasValue)
-            .GroupBy(rs => rs.TipoErro!.Value)
-            .Select(g => new ErrosPorTipoDto
-            {
-                TipoErroId = (int)g.Key,
-                Descricao = g.Key.ObterDescricao(),
-                DescricaoCurta = g.Key.ObterDescricaoCurta(),
-                Quantidade = g.Count()
-            })
-            .OrderByDescending(e => e.Quantidade)
+        var achados = classificacoes.SelectMany(r => r.Erros);
+        var todosErros = AgruparErros(achados);
+        var errosPorCategoria = achados.GroupBy(e => e.CategoriaPedagogica)
+            .Select(g => new ErrosPorCategoriaDto(g.Key, g.Count()))
+            .OrderBy(g => g.CategoriaPedagogica is null)
+            .ThenByDescending(g => g.Quantidade)
+            .ThenBy(g => g.CategoriaPedagogica?.Nome)
             .ToList();
 
-        // Calcular erros por palavra (apenas lacunas, 1ª tentativa)
+        // Calcular erros por palavra usando o resultado principal de cada aluno.
         var lacunas = atribuicao.Ditado.Segmentos
             .Where(s => s.Tipo == TipoSegmento.Lacuna)
             .OrderBy(s => s.Ordem)
             .ToList();
 
         var errosPorPalavra = new List<ErrosPorPalavraDto>();
-        var totalAlunosQueFizeram = primeiraTentativas.Count;
+        var totalAlunosQueFizeram = melhoresTentativas.Count;
 
         foreach (var lacuna in lacunas)
         {
-            // Contar quantos alunos erraram esta palavra (1ª tentativa)
-            var quantidadeErros = primeiraTentativas
+            // Contar quantos alunos erraram esta palavra no resultado principal.
+            var quantidadeErros = melhoresTentativas
                 .SelectMany(r => r.RespostasSegmentos)
                 .Count(rs => rs.SegmentoId == lacuna.Id && !rs.Correto);
 
@@ -208,11 +297,11 @@ public class ProfessorService
             });
         }
 
-        // Estatísticas gerais
+        // Estatï¿½sticas gerais
         var totalAlunos = alunosDaTurma.Count;
-        var alunosQueFizeram = primeiraTentativas.Count;
-        var notaMedia = primeiraTentativas.Any()
-            ? Math.Round(primeiraTentativas.Average(r => r.Nota), 2)
+        var alunosQueFizeram = melhoresTentativas.Count;
+        var notaMedia = melhoresTentativas.Any()
+            ? Math.Round(melhoresTentativas.Average(r => r.Nota), 2)
             : (decimal?)null;
 
         return new DitadoAtribuidoDetalheDto
@@ -234,7 +323,48 @@ public class ProfessorService
             NotaMedia = notaMedia,
             Alunos = alunosResultado.OrderBy(a => a.Nome).ToList(),
             ErrosPorTipo = todosErros,
+            ErrosPorCategoria = errosPorCategoria,
+            LacunasIncorretasSemClassificacao = semClassificacao.Length,
+            LacunasIncorretasAguardandoLlm = semClassificacao.Count(r =>
+                r.Segmento.AnaliseLlm?.Estado is LlmAnaliseEstado.Pendente or LlmAnaliseEstado.Processando),
             ErrosPorPalavra = errosPorPalavra
         };
     }
+
+    private static List<ClassificacaoCatalogoDto> ObterErros(RespostaSegmento resposta)
+    {
+        var erros = ResultadoTentativa.Classificacoes(resposta).Where(e => !resposta.Correto || e.Origem == "LLM").ToList();
+        if (!resposta.Correto)
+        {
+            var tipos = resposta.TiposErro.Select(t => t.TipoErro)
+                .Append(resposta.TipoErro ?? TipoErro.Nenhum).Distinct();
+            foreach (var tipo in tipos.Where(t => t != TipoErro.Nenhum && erros.All(e => e.TipoErro != (int)t)))
+                erros.Add(new(0, string.Empty, tipo.ObterDescricao(), (int)tipo));
+        }
+        return erros.DistinctBy(ChaveErro).ToList();
+    }
+
+    // CÃ³digo e registros legados do mesmo executor representam o mesmo tipo.
+    private static (string Origem, int? Tipo, int Catalogo) ChaveErro(ClassificacaoCatalogoDto erro) =>
+        (erro.Origem, erro.TipoErro, erro.TipoErro.HasValue ? 0 : erro.ErroCatalogoId);
+
+    private static List<ErrosPorTipoDto> AgruparErros(IEnumerable<ClassificacaoCatalogoDto> erros)
+    {
+        return erros.GroupBy(ChaveErro).Select(grupo =>
+        {
+            var catalogo = grupo.FirstOrDefault(e => e.ErroCatalogoId > 0);
+            var descricao = catalogo?.Nome ?? grupo.First().Nome;
+            return new ErrosPorTipoDto
+            {
+                ErroCatalogoId = catalogo?.ErroCatalogoId,
+                Origem = grupo.Key.Origem,
+                TipoErroId = grupo.Key.Tipo ?? 0,
+                Descricao = descricao,
+                DescricaoCurta = catalogo?.Nome ?? ((TipoErro)grupo.Key.Tipo.GetValueOrDefault()).ObterDescricaoCurta(),
+                Quantidade = grupo.Count()
+            };
+        }).OrderByDescending(e => e.Quantidade).ThenBy(e => e.DescricaoCurta).ToList();
+    }
 }
+
+

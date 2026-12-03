@@ -3,10 +3,9 @@
 
 name: Build and deploy ASP.Net Core app to Azure Web App - api-ditado
 
+# Publicação automática desativada até a pipeline ser corrigida.
+# A execução manual permanece disponível para diagnóstico controlado.
 on:
-  push:
-    branches:
-      - master
   workflow_dispatch:
 
 jobs:
@@ -21,7 +20,7 @@ jobs:
       - name: Set up .NET Core
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.x'
+          global-json-file: global.json
 
       - name: Build with dotnet
         run: dotnet build --configuration Release

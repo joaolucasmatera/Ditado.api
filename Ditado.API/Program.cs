@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Text;
+using System.IdentityModel.Tokens.Jwt;
 using Ditado.Aplicacao.Services;
+using Ditado.Aplicacao.Llm;
 using Ditado.Infra.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +14,24 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
+builder.Services.Configure<LlmOptions>(builder.Configuration.GetSection("Llm"));
+builder.Services.PostConfigure<LlmOptions>(o =>
+{
+    o.Simulated &= builder.Environment.IsEnvironment("Testing");
+    o.RouterLogBodies &= builder.Environment.IsDevelopment() &&
+        bool.TryParse(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), out var emContainer) && emContainer;
+});
+builder.Services.AddSingleton<LlmRouterDiagnostics>();
+builder.Services.AddScoped<Ditado.API.Llm.FeedbackProfessorClient>();
+builder.Services.AddOptions<FeedbackProfessorOptions>().BindConfiguration("FeedbackProfessor")
+    .Validate(options => options.RetencaoDias is >= 1 and <= 36500, "A retenÃ§Ã£o do feedback deve ser de 1 a 36500 dias.")
+    .ValidateOnStart();
+builder.Services.AddScoped<FeedbackProfessorService>();
+if (!builder.Environment.IsEnvironment("Testing"))
+    builder.Services.AddHostedService<Ditado.API.Llm.FeedbackProfessorRetentionWorker>();
+builder.Services.AddHttpClient("Llm")
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RedactLoggedHeaders(_ => true);
 
 // CORS - TOTALMENTE ABERTO
 builder.Services.AddCors(options =>
@@ -27,6 +47,7 @@ builder.Services.AddCors(options =>
 // Swagger com JWT
 builder.Services.AddSwaggerGen(c =>
 {
+    c.OperationFilter<Ditado.API.OpenApi.ResultadoSubmissaoOperationFilter>();
     c.SwaggerDoc("v1", new OpenApiInfo 
     { 
         Title = "Ditado API", 
@@ -34,7 +55,7 @@ builder.Services.AddSwaggerGen(c =>
         Description = "API para gerenciamento de ditados escolares"
     });
     
-    // Usar o diretório do assembly em vez de AppContext.BaseDirectory
+    // Usar o diretï¿½rio do assembly em vez de AppContext.BaseDirectory
     var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";
     var xmlPath = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!, xmlFile);
     
@@ -45,9 +66,9 @@ builder.Services.AddSwaggerGen(c =>
     }
     else
     {
-        Console.WriteLine($"XML NÃO encontrado em: {xmlPath}");
+        Console.WriteLine($"XML Nï¿½O encontrado em: {xmlPath}");
         Console.WriteLine($"   Procurando em: {Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)}");
-        Console.WriteLine($"   Arquivos disponíveis: {string.Join(", ", Directory.GetFiles(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!, "*.xml"))}");
+        Console.WriteLine($"   Arquivos disponï¿½veis: {string.Join(", ", Directory.GetFiles(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!, "*.xml"))}");
     }
     
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
@@ -83,7 +104,7 @@ builder.Services.AddDbContext<DitadoDbContext>(options =>
     ));
 
 // JWT Authentication
-var chaveSecreta = builder.Configuration["Jwt:ChaveSecreta"] ?? throw new InvalidOperationException("Jwt:ChaveSecreta não configurada");
+var chaveSecreta = builder.Configuration["Jwt:ChaveSecreta"] ?? throw new InvalidOperationException("Jwt:ChaveSecreta nï¿½o configurada");
 var key = Encoding.UTF8.GetBytes(chaveSecreta);
 
 builder.Services.AddAuthentication(options =>
@@ -103,6 +124,23 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = builder.Configuration["Jwt:Audiencia"],
         IssuerSigningKey = new SymmetricSecurityKey(key)
     };
+    options.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = async context =>
+        {
+            var jti = context.Principal?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
+            if (!Guid.TryParse(jti, out var sessaoId))
+            {
+                context.Fail("SessÃ£o ausente.");
+                return;
+            }
+
+            var db = context.HttpContext.RequestServices.GetRequiredService<DitadoDbContext>();
+            var sessao = await db.SessoesUsuarios.AsNoTracking().SingleOrDefaultAsync(s => s.Id == sessaoId);
+            if (sessao == null || sessao.RevogadaEm.HasValue || sessao.ExpiraEm <= DateTime.UtcNow)
+                context.Fail("SessÃ£o revogada ou expirada.");
+        }
+    };
 });
 
 builder.Services.AddAuthorization();
@@ -112,14 +150,27 @@ builder.Services.AddScoped<UsuarioService>();
 builder.Services.AddScoped<DitadoService>();
 builder.Services.AddScoped<TurmaService>();
 builder.Services.AddScoped<CategoriaService>();
+builder.Services.AddScoped<MarketplaceService>();
+builder.Services.AddScoped<VisibilidadeService>();
 builder.Services.AddScoped<AlunoService>();
 builder.Services.AddScoped<ProfessorService>();
 builder.Services.AddScoped<PasswordHasher>();
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<AudioRetencaoService>();
+builder.Services.AddScoped<ExportacaoService>();
+if (builder.Environment.IsEnvironment("Testing") && builder.Configuration.GetValue<bool>("Llm:Simulated"))
+    builder.Services.AddScoped<ILlmProviderClient, LlmSimulatedClient>();
+else
+    builder.Services.AddScoped<ILlmProviderClient, LlmProviderClient>();
+builder.Services.AddScoped<LlmAnalysisProcessor>();
+builder.Services.AddHostedService<LlmAnalysisWorker>();
 
 var app = builder.Build();
+var llmOptions = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<LlmOptions>>().Value;
+if (llmOptions.Enabled && !llmOptions.PodeEnfileirar)
+    app.Logger.LogWarning("ClassificaÃ§Ã£o LLM desabilitada. Verifique o endereÃ§o do Router e os limites.");
 
-// APLICAR MIGRATIONS AUTOMATICAMENTE (APENAS EM PRODUÇÃO - NÃO EM DEVELOPMENT NEM TESTING)
+// APLICAR MIGRATIONS AUTOMATICAMENTE (APENAS EM PRODUï¿½ï¿½O - Nï¿½O EM DEVELOPMENT NEM TESTING)
 if (!app.Environment.IsDevelopment() && !app.Environment.EnvironmentName.Equals("Testing", StringComparison.OrdinalIgnoreCase))
 {
     using (var scope = app.Services.CreateScope())
@@ -165,5 +216,5 @@ app.MapControllers();
 
 app.Run();
 
-// Tornar Program acessível para testes
+// Tornar Program acessï¿½vel para testes
 public partial class Program { }

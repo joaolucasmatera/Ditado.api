@@ -66,7 +66,7 @@ public class AlunosController : ControllerBase
 	/// **Ordenação:** Primeira tentativa primeiro, última tentativa por último
 	/// </remarks>
 	/// <param name="ditadoId">ID do ditado</param>
-	/// <returns>Lista de tentativas</returns>
+	/// <returns>Tentativas do aluno acessíveis no contexto escolar. Datas de realização em UTC.</returns>
 	/// <response code="200">Lista retornada com sucesso</response>
 	/// <response code="401">Não autenticado</response>
 	[HttpGet("ditados/{ditadoId}/minhas-tentativas")]

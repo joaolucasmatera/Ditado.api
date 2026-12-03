@@ -11,18 +11,25 @@ namespace Ditado.Testes.Controllers;
 public class DitadosControllerTests : TesteIntegracaoBase
 {
 	private string? _tokenAdmin;
+	private static readonly TipoErro[] RegrasProgramadas =
+	[
+		TipoErro.Acentuacao, TipoErro.TrocaGrafemasSurdaSonora, TipoErro.RegraContextual,
+		TipoErro.GrafiaArbitrariaIrregular, TipoErro.Nasalizacao, TipoErro.ComplexidadeSilabica,
+		TipoErro.JunturaSegmentacao, TipoErro.ConcordanciaFlexao, TipoErro.MaiusculasPontuacao,
+		TipoErro.OmissaoLetra, TipoErro.AcrescimoLetra, TipoErro.SubstituicaoLetra
+	];
 
 	public DitadosControllerTests(CustomWebApplicationFactory factory) : base(factory)
 	{
 	}
 
-	// MÈtodo auxiliar para fazer login e obter token
+	// M√©todo auxiliar para fazer login e obter token
 	private async Task<string> ObterTokenAdminAsync()
 	{
 		if (_tokenAdmin != null)
 			return _tokenAdmin;
 
-		// Tenta fazer login com o admin tempor·rio (criado pela migration)
+		// Tenta fazer login com o admin tempor√°rio (criado pela migration)
 		var loginRequest = new LoginRequest
 		{
 			Login = "admin@admin.com",
@@ -37,9 +44,9 @@ public class DitadosControllerTests : TesteIntegracaoBase
 			return _tokenAdmin;
 		}
 
-		// Se o login falhar, criar um usu·rio admin para os testes
-		// (isso sÛ funcionar· se o endpoint POST /usuarios permitir criar o primeiro admin sem auth)
-		throw new InvalidOperationException("N„o foi possÌvel obter token de admin. Certifique-se de que o usu·rio admin@admin.com existe ou configure os testes adequadamente.");
+		// Se o login falhar, criar um usu√°rio admin para os testes
+		// (isso s√≥ funcionar√° se o endpoint POST /usuarios permitir criar o primeiro admin sem auth)
+		throw new InvalidOperationException("N√£o foi poss√≠vel obter token de admin. Certifique-se de que o usu√°rio admin@admin.com existe ou configure os testes adequadamente.");
 	}
 
 	[Fact]
@@ -52,10 +59,11 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		var audioBase64 = "data:audio/mpeg;base64,SUQzAwAAAAAAJlRQRTEAAAAcAAAAU291bmRKYXk=";
 		var request = new CriarDitadoRequest
 		{
-			Titulo = "Animais DomÈsticos",
+			Titulo = "Animais Dom√©sticos",
 			Descricao = "Teste sobre animais",
-			TextoComMarcacoes = "O [cachorro] late muito quando vÍ o [gato].",
-			AudioBase64 = audioBase64
+			TextoComMarcacoes = "O [cachorro] late muito quando v√™ o [gato].",
+			AudioBase64 = audioBase64,
+			ErroCatalogoIds = await GarantirRegrasPublicasAsync(RegrasProgramadas)
 		};
 
 		// Act
@@ -64,7 +72,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		// Assert
 		response.Should().NotBeNull();
 		response!.Id.Should().BeGreaterThan(0);
-		response.Titulo.Should().Be("Animais DomÈsticos");
+		response.Titulo.Should().Be("Animais Dom√©sticos");
 		response.Descricao.Should().Be("Teste sobre animais");
 		response.DataCriacao.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
 	}
@@ -128,8 +136,8 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		{
 			Respostas = new List<RespostaSegmentoDto>
 			{
-				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "cachorro" },
-				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = "gato" }
+				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "  cachorro  " },
+				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = " gato " }
 			}
 		};
 
@@ -147,6 +155,35 @@ public class DitadosControllerTests : TesteIntegracaoBase
 	}
 
 	[Fact]
+	public async Task SubmeterResposta_DiferencaDeMaiusculas_DeveContarComoErroSemAlterarNotaObjetiva()
+	{
+		var token = await ObterTokenAdminAsync();
+		AdicionarTokenAutorizacao(token);
+
+		var ditadoId = await CriarDitadoTeste();
+		var ditado = await GetAsync<DitadoParaRealizarResponse>($"/api/ditados/{ditadoId}/realizar");
+		var lacunas = ditado!.Segmentos.Where(s => s.Tipo == "Lacuna").ToList();
+		var request = new SubmeterRespostaRequest
+		{
+			Respostas = new List<RespostaSegmentoDto>
+			{
+				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "Cachorro" },
+				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = " gato " }
+			}
+		};
+
+		var response = await PostAsync<ResultadoDitadoResponse>($"/api/ditados/{ditadoId}/submeter", request);
+
+		response.Should().NotBeNull();
+		response!.Acertos.Should().Be(1);
+		response.Erros.Should().Be(1);
+		response.Nota.Should().Be(50);
+
+		var detalheCapitalizado = response.Detalhes.First(d => d.RespostaEsperada == "cachorro");
+		detalheCapitalizado.Correto.Should().BeFalse();
+		detalheCapitalizado.TiposErro.Should().ContainSingle().Which.Should().Be("Mai\u00FAsculas e pontua\u00E7\u00E3o");
+	}
+	[Fact]
 	public async Task SubmeterResposta_ComErrosOrtograficos_DeveIdentificarTipoErro()
 	{
 		// Arrange
@@ -162,7 +199,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 			Respostas = new List<RespostaSegmentoDto>
 			{
 				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "cachoro" },
-				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = "gato" }
+				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = " gato " }
 			}
 		};
 
@@ -178,7 +215,9 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		var erroOrtografico = response.Detalhes.First(d => !d.Correto);
 		erroOrtografico.RespostaFornecida.Should().Be("cachoro");
 		erroOrtografico.RespostaEsperada.Should().Be("cachorro");
-		erroOrtografico.TipoErro.Should().Be("Erro ortogr·fico"); // ATUALIZADO para descriÁ„o completa
+		erroOrtografico.TiposErro.Should().Equal("Regra contextual", "Omiss√£o");
+		erroOrtografico.EstadoClassificacao.Should().Be("Classificado");
+		erroOrtografico.MetodoClassificacao.Should().Be("Codigo");
 	}
 
 	[Fact]
@@ -207,8 +246,10 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		response.Should().NotBeNull();
 		var erro = response!.Detalhes.First();
 		erro.Correto.Should().BeFalse();
-		erro.TipoErro.Should().Be("Erro de acentuaÁ„o"); // ATUALIZADO para descriÁ„o completa
-		erro.RespostaEsperada.Should().Be("·rvore");
+		erro.TiposErro.Should().ContainSingle().Which.Should().Be("Acentua\u00E7\u00E3o");
+		erro.EstadoClassificacao.Should().Be("Classificado");
+		erro.MetodoClassificacao.Should().Be("Codigo");
+		erro.RespostaEsperada.Should().Be("√°rvore");
 	}
 
 	[Fact]
@@ -227,7 +268,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 			Respostas = new List<RespostaSegmentoDto>
 			{
 				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "" },
-				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = "gato" }
+				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = " gato " }
 			}
 		};
 
@@ -236,7 +277,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 
 		// Assert
 		var omissao = response!.Detalhes.First(d => d.RespostaFornecida == "");
-		omissao.TipoErro.Should().Be("Omiss„o de letra(s)"); // ATUALIZADO para descriÁ„o completa
+		omissao.TiposErro.Should().ContainSingle().Which.Should().Be("Omiss\u00E3o"); // ATUALIZADO para descri√ß√£o completa
 	}
 
 	[Fact]
@@ -288,10 +329,11 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		var audioBase64 = "data:audio/mpeg;base64,SUQzAwAAAAAAJlRQRTEAAAAcAAAAU291bmRKYXk=";
 		var request = new CriarDitadoRequest
 		{
-			Titulo = "Teste PontuaÁ„o",
-			Descricao = "Teste com pontos e mai˙sculas",
+			Titulo = "Teste Pontua√ß√£o",
+			Descricao = "Teste com pontos e mai√∫sculas",
 			TextoComMarcacoes = "bla[. Nova] palavra e [Gato.] final",
-			AudioBase64 = audioBase64
+			AudioBase64 = audioBase64,
+			ErroCatalogoIds = await GarantirRegrasPublicasAsync(RegrasProgramadas)
 		};
 
 		// Act
@@ -306,19 +348,22 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		ditado.Segmentos[3].Tipo.Should().Be("Lacuna");
 		ditado.Segmentos[4].Conteudo.Should().Be(". final");
 
-		// Testar comparaÁ„o case-insensitive
+		// Caixa diferente deve contar como erro na nota.
 		var lacunas = ditado.Segmentos.Where(s => s.Tipo == "Lacuna").ToList();
 		var respostaRequest = new SubmeterRespostaRequest
 		{
 			Respostas = new List<RespostaSegmentoDto>
 			{
 				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "nova" },
-				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = "gato" }
+				new() { SegmentoId = lacunas[1].SegmentoId!.Value, Resposta = " gato " }
 			}
 		};
 
 		var resultado = await PostAsync<ResultadoDitadoResponse>($"/api/ditados/{response.Id}/submeter", respostaRequest);
-		resultado!.Nota.Should().Be(100);
+		resultado!.Nota.Should().Be(0);
+		resultado.Acertos.Should().Be(0);
+		resultado.Erros.Should().Be(2);
+		resultado.Detalhes.Should().OnlyContain(d => !d.Correto && d.TiposErro.SequenceEqual(new[] { "Mai√∫sculas e pontua√ß√£o" }));
 	}
 
 	#region Testes para Novos Tipos de Erro
@@ -338,7 +383,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		{
 			Respostas = new List<RespostaSegmentoDto>
 			{
-				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "gat" } // Supress„o do 'o'
+				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "gat" } // Supress√£o do 'o'
 			}
 		};
 
@@ -349,7 +394,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		response.Should().NotBeNull();
 		var erro = response!.Detalhes.First();
 		erro.Correto.Should().BeFalse();
-		erro.TipoErro.Should().Be("Supress„o da ⁄LTIMA letra");
+		erro.TiposErro.Should().ContainSingle().Which.Should().Be("Omiss√£o");
 	}
 
 	[Fact]
@@ -367,7 +412,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		{
 			Respostas = new List<RespostaSegmentoDto>
 			{
-				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "boal" } // Invers„o 'la' >>> 'al'
+				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "boal" } // Invers√£o 'la' >>> 'al'
 			}
 		};
 
@@ -378,7 +423,9 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		response.Should().NotBeNull();
 		var erro = response!.Detalhes.First();
 		erro.Correto.Should().BeFalse();
-		erro.TipoErro.Should().Be("Invers„o das duas ⁄LTIMAS letras");
+		erro.TiposErro.Should().BeEmpty();
+		erro.EstadoClassificacao.Should().Be("NaoClassificado");
+		erro.MetodoClassificacao.Should().BeNull();
 	}
 
 	[Fact]
@@ -396,7 +443,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		{
 			Respostas = new List<RespostaSegmentoDto>
 			{
-				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "pas" } // Confus„o Z >>> S
+				new() { SegmentoId = lacunas[0].SegmentoId!.Value, Resposta = "pas" } // Confus√£o Z >>> S
 			}
 		};
 
@@ -407,7 +454,7 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		response.Should().NotBeNull();
 		var erro = response!.Detalhes.First();
 		erro.Correto.Should().BeFalse();
-		erro.TipoErro.Should().Be("Confus„o entre S e Z FINAL");
+		erro.TiposErro.Should().Equal("Grafia arbitr√°ria / irregular", "Substitui√ß√£o");
 	}
 
 	[Fact]
@@ -436,10 +483,10 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		response.Should().NotBeNull();
 		var erro = response!.Detalhes.First();
 		erro.Correto.Should().BeFalse();
-		erro.TipoErro.Should().Be("Troca da PRIMEIRA letra");
+		erro.TiposErro.Should().Equal("Troca de grafemas / surda-sonora", "Substitui√ß√£o");
 	}
 
-	// MÈtodo auxiliar adicional
+	// M√©todo auxiliar adicional
 	private async Task<int> CriarDitadoComPalavra(string palavra)
 	{
 		var audioBase64 = "data:audio/mpeg;base64,SUQzAwAAAAAAJlRQRTEAAAAcAAAAU291bmRKYXk=";
@@ -447,24 +494,26 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		{
 			Titulo = $"Teste {palavra}",
 			Descricao = "Teste de tipo de erro",
-			TextoComMarcacoes = $"A palavra È [{palavra}].",
-			AudioBase64 = audioBase64
+			TextoComMarcacoes = $"A palavra √© [{palavra}].",
+			AudioBase64 = audioBase64,
+			ErroCatalogoIds = await GarantirRegrasPublicasAsync(RegrasProgramadas)
 		};
 
 		var response = await PostAsync<DitadoResponse>("/api/ditados", request);
 		return response!.Id;
 	}
 
-	// MÈtodos auxiliares privados
+	// M√©todos auxiliares privados
 	private async Task<int> CriarDitadoTeste()
 	{
 		var audioBase64 = "data:audio/mpeg;base64,SUQzAwAAAAAAJlRQRTEAAAAcAAAAU291bmRKYXk=";
 		var request = new CriarDitadoRequest
 		{
 			Titulo = "Teste Ditado",
-			Descricao = "DescriÁ„o teste",
-			TextoComMarcacoes = "O [cachorro] late muito quando vÍ o [gato].",
-			AudioBase64 = audioBase64
+			Descricao = "Descri√ß√£o teste",
+			TextoComMarcacoes = "O [cachorro] late muito quando v√™ o [gato].",
+			AudioBase64 = audioBase64,
+			ErroCatalogoIds = await GarantirRegrasPublicasAsync(RegrasProgramadas)
 		};
 
 		var response = await PostAsync<DitadoResponse>("/api/ditados", request);
@@ -476,10 +525,11 @@ public class DitadosControllerTests : TesteIntegracaoBase
 		var audioBase64 = "data:audio/mpeg;base64,SUQzAwAAAAAAJlRQRTEAAAAcAAAAU291bmRKYXk=";
 		var request = new CriarDitadoRequest
 		{
-			Titulo = "Teste AcentuaÁ„o",
+			Titulo = "Teste Acentua√ß√£o",
 			Descricao = "Teste com palavras acentuadas",
-			TextoComMarcacoes = "A [·rvore] È bonita.",
-			AudioBase64 = audioBase64
+			TextoComMarcacoes = "A [√°rvore] √© bonita.",
+			AudioBase64 = audioBase64,
+			ErroCatalogoIds = await GarantirRegrasPublicasAsync(RegrasProgramadas)
 		};
 
 		var response = await PostAsync<DitadoResponse>("/api/ditados", request);
