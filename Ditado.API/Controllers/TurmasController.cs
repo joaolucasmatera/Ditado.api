@@ -273,8 +273,8 @@ public class TurmasController : ControllerBase
     /// <param name="id">ID da turma</param>
     /// <response code="204">Turma exclu�da com sucesso</response>
     /// <response code="401">N�o autenticado</response>
-    /// <response code="403">Sem permiss�o (professor tentando excluir turma de outro professor)</response>
-    /// <response code="404">Turma n�o encontrada</response>
+    /// <response code="403">Sem permissão para excluir a turma acessível, por exemplo, quando o professor é coprofessor</response>
+    /// <response code="404">Turma inexistente ou fora do escopo do usuário</response>
     [HttpDelete("{id}")]
     [Authorize(Roles = "Administrador,Professor")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

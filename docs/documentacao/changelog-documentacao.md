@@ -1,5 +1,9 @@
 # Changelog da documentação
 
+## 03/12/2026 — Suíte do backend para homologação
+
+- Em .NET 10, a suíte passou com 409 aprovações, zero falhas e uma comparação de modelos ignorada. Os ajustes cobrem estado de retentativa, acesso a gabarito conforme publicação, vínculo escolar para operações em turmas e usuários e acentuação das mensagens de edição. As regras de autorização foram preservadas. [Evidências da homologação](../../deploy/lightsail/README.md#validação-local-de-03122026)
+
 ## 03/12/2026 — Versões para homologação no Lightsail
 
 - API direcionada ao .NET 10 LTS e frontend do aluno integrado à `develop` local. O bootstrap aplicou 31 migrations em MySQL 8.4.13 vazio, com zero usuários ativos e login legado bloqueado. A suíte completa reproduziu as mesmas 15 falhas do .NET 9, e os 60 testes focais do LLM passaram. Build da imagem Linux e publicação seguem pendentes. [Evidências e operação](../../deploy/lightsail/README.md#validação-local-de-03122026)
