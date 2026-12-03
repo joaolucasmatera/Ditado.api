@@ -1,0 +1,75 @@
+name: ditado-lightsail
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  frontend:
+    <<: *service
+    image: ${FRONTEND_IMAGE:?Informe a imagem do frontend}
+    depends_on: [api]
+    ports: ["127.0.0.1:8081:80"]
+    networks: [app, ingress]
+
+  api:
+    <<: *service
+    image: ${API_IMAGE:?Informe a imagem da API}
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__ConexaoPadrao: "Server=mysql;Database=ditado;User=ditado;Password=${MYSQL_PASSWORD:?Defina a senha da aplicação}"
+      Jwt__ChaveSecreta: ${JWT_SECRET:?Defina a chave JWT}
+      Llm__Enabled: "${LLM_ENABLED:-false}"
+      Llm__RouterUrl: http://router:4000/v1
+      Llm__RouterLogBodies: "false"
+      Llm__TimeoutSeconds: "60"
+      Llm__MaxOutputTokens: "5000"
+      DITADO_LLM_ROUTER_KEY: ${ROUTER_KEY:?Defina a chave do Router}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [app, database]
+
+  mysql:
+    <<: *service
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ditado
+      MYSQL_USER: ditado
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Defina a senha da aplicação}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina a senha root do MySQL}
+    healthcheck:
+      test: ["CMD-SHELL", 'mysql --protocol=TCP -h 127.0.0.1 -u"$${MYSQL_USER}" --password="$${MYSQL_PASSWORD}" "$${MYSQL_DATABASE}" -Nse "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes: [mysql-data:/var/lib/mysql]
+    networks: [database]
+
+  router:
+    <<: *service
+    image: ${ROUTER_IMAGE:?Informe a imagem do Router}
+    environment:
+      FREE_LLM_HOME: /state
+      FREE_LLM_API_KEY: ${ROUTER_KEY:?Defina a chave do Router}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      COHERE_API_KEY: ${COHERE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes: [router-state:/state]
+    networks: [app, router-egress]
+
+networks:
+  ingress: {}
+  app:
+    internal: true
+  database:
+    internal: true
+  router-egress: {}
+
+volumes:
+  mysql-data: {}
+  router-state: {}

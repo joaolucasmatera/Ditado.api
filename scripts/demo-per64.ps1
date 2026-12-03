@@ -13,7 +13,7 @@ $port = if ($env:DITADO_LLM_DEMO_PORT) { [int]$env:DITADO_LLM_DEMO_PORT } else {
 if ($port -notin 5064, 5065) { throw 'A demonstração usa apenas as portas 5064 e 5065.' }
 $logs = Join-Path $root 'work\logs'
 $pidFile = Join-Path $logs "$Schema.pid"
-$sdk = Join-Path $env:USERPROFILE '.dotnet9\dotnet.exe'
+$sdk = (Get-Command dotnet.exe -ErrorAction Stop).Source
 $env:DOTNET_ROOT = Split-Path -Parent $sdk
 $env:ASPNETCORE_ENVIRONMENT = 'Testing'
 $env:Llm__Enabled = 'true'

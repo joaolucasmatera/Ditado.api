@@ -236,7 +236,7 @@ Em 21/11/2026, um ensaio complementar enviou o payload contextual v4 ao Free-LLM
 - Swagger/OpenAPI;
 - xUnit e FluentAssertions;
 - Vue/Vite no frontend relacionado;
-- GitHub Actions e Azure App Service conforme README.
+- GitHub Actions para testes e publicação de imagens. A decisão de implantação usa AWS Lightsail para homologação e reserva a `main` para a produção planejada na UNIRIO. O deploy da UNIRIO ainda não está configurado. [Guia de implantação](../../deploy/lightsail/README.md)
 
 ### 9.3 Componentes principais
 
