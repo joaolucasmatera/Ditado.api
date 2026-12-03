@@ -17,12 +17,12 @@ public class CategoriaService
     public async Task<CategoriaResponse> CriarCategoriaAsync(CriarCategoriaRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Nome))
-            throw new InvalidOperationException("Nome da categoria é obrigatório.");
+            throw new InvalidOperationException("Nome da categoria Ã© obrigatÃ³rio.");
 
         var nomeNormalizado = request.Nome.Trim();
 
         if (await _context.Categorias.AnyAsync(c => c.Nome.ToLower() == nomeNormalizado.ToLower()))
-            throw new InvalidOperationException("Já existe uma categoria com este nome.");
+            throw new InvalidOperationException("JÃ¡ existe uma categoria com este nome.");
 
         var categoria = new Categoria
         {
@@ -66,12 +66,12 @@ public class CategoriaService
             return null;
 
         if (string.IsNullOrWhiteSpace(request.Nome))
-            throw new InvalidOperationException("Nome da categoria é obrigatório.");
+            throw new InvalidOperationException("Nome da categoria Ã© obrigatÃ³rio.");
 
         var nomeNormalizado = request.Nome.Trim();
 
         if (await _context.Categorias.AnyAsync(c => c.Id != id && c.Nome.ToLower() == nomeNormalizado.ToLower()))
-            throw new InvalidOperationException("Já existe outra categoria com este nome.");
+            throw new InvalidOperationException("JÃ¡ existe outra categoria com este nome.");
 
         categoria.Nome = nomeNormalizado;
         await _context.SaveChangesAsync();
@@ -88,7 +88,7 @@ public class CategoriaService
         if (categoria == null)
             return false;
 
-        // Remove as associações com ditados primeiro
+        // Remove as associaÃ§Ãµes com ditados primeiro
         _context.DitadoCategorias.RemoveRange(categoria.DitadoCategorias);
         _context.Categorias.Remove(categoria);
         await _context.SaveChangesAsync();
@@ -109,7 +109,7 @@ public class CategoriaService
         var categoriasInvalidas = categoriaIds.Except(categoriasExistentes).ToList();
         
         if (categoriasInvalidas.Any())
-            throw new InvalidOperationException($"Categorias não encontradas: {string.Join(", ", categoriasInvalidas)}");
+            throw new InvalidOperationException($"Categorias nÃ£o encontradas: {string.Join(", ", categoriasInvalidas)}");
 
         return categoriasExistentes;
     }
