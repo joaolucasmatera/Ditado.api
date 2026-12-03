@@ -236,7 +236,7 @@ Em 21/11/2026, um ensaio complementar enviou o payload contextual v4 ao Free-LLM
 - Swagger/OpenAPI;
 - xUnit e FluentAssertions;
 - Vue/Vite no frontend relacionado;
-- GitHub Actions para testes e publicação de imagens. A decisão de implantação usa AWS Lightsail para homologação e reserva a `main` para a produção planejada na UNIRIO. O deploy da UNIRIO ainda não está configurado. [Guia de implantação](../../deploy/lightsail/README.md)
+- GitHub Actions para testes e publicação de imagens. A primeira instalação no AWS Lightsail será manual. O plano aprovado prevê que o Ubuntu consulte a release do seu ambiente e baixe as imagens por digest. O Lightsail será usado para ensaiar a atualização e a recuperação. A produção na UNIRIO receberá os digests aprovados em homologação, após revisão de PR na `main`. O timer e a produção ainda não estão configurados. [Guia de implantação](../../deploy/lightsail/README.md)
 
 ### 9.3 Componentes principais
 

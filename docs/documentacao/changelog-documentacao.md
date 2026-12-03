@@ -1,5 +1,10 @@
 # Changelog da documentação
 
+## 03/12/2026 — Deploy por pull na AWS e na UNIRIO
+
+- Registrada a decisão de ensaiar no Lightsail o serviço de deploy que será configurado na UNIRIO. A primeira release é aplicada por SSH. A seguir, o Ubuntu consulta sua configuração de release periodicamente, baixa as imagens por digest, executa backup e valida a aplicação. A promoção para produção exige aceite do QA e PR aprovado na `main`.
+- Atualizados o guia do Lightsail, o referencial e o relatório da aplicação. O CI Linux confirmou 409 testes aprovados, zero falhas e 1 ignorado. Instalação no Lightsail, timer e teste de recuperação continuam pendentes. [Guia e evidências](../../deploy/lightsail/README.md)
+
 ## 03/12/2026 — Suíte do backend para homologação
 
 - Em .NET 10, a suíte passou com 409 aprovações, zero falhas e uma comparação de modelos ignorada. Os ajustes cobrem estado de retentativa, acesso a gabarito conforme publicação, vínculo escolar para operações em turmas e usuários e acentuação das mensagens de edição. As regras de autorização foram preservadas. [Evidências da homologação](../../deploy/lightsail/README.md#validação-local-de-03122026)
