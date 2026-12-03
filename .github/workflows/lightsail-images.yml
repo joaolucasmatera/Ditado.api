@@ -1,0 +1,72 @@
+name: Ditado Lightsail images
+
+on:
+  pull_request:
+    branches: [development]
+  workflow_dispatch:
+    inputs:
+      frontend_sha:
+        description: SHA completo de um commit publicado do frontend
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test-api:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/development'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet test Ditado.Testes/Ditado.Testes.csproj --configuration Release
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development'
+    needs: test-api
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate frontend SHA
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha }}
+        run: |
+          [[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@v6
+        with:
+          repository: joaolucasmatera/ditado-main
+          ref: ${{ inputs.frontend_sha }}
+          path: frontend-source
+          token: ${{ secrets.FRONTEND_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build and publish images
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          FRONTEND_SHA: ${{ inputs.frontend_sha }}
+        run: |
+          set -euo pipefail
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ditado-lightsail"
+          api="$prefix-api:$GITHUB_SHA"
+          frontend="$prefix-frontend:$FRONTEND_SHA"
+          router="$prefix-router:$GITHUB_SHA"
+          docker build --platform linux/amd64 -t "$api" .
+          docker build --platform linux/amd64 --build-arg VITE_API_BASE_URL=/api -t "$frontend" frontend-source
+          docker build --platform linux/amd64 -t "$router" -f scripts/per69/Router.Dockerfile scripts/per69
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$api"
+          docker push "$frontend"
+          docker push "$router"
+          printf 'API_IMAGE=%s\nFRONTEND_IMAGE=%s\nROUTER_IMAGE=%s\n' \
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$api")" \
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$frontend")" \
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$router")" >> "$GITHUB_STEP_SUMMARY"
