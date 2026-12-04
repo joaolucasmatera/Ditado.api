@@ -3,61 +3,95 @@ name: Ditado Lightsail images
 on:
   pull_request:
     branches: [development]
+  push:
+    branches: [development]
+    paths-ignore:
+      - deploy/lightsail/homologacao.env
   workflow_dispatch:
     inputs:
       frontend_sha:
-        description: SHA completo de um commit publicado do frontend
-        required: true
+        description: SHA completo do frontend na develop (vazio para usar o mais recente)
+        required: false
         type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: lightsail-homologacao
+  cancel-in-progress: false
+
 jobs:
   test-api:
     runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Record tested commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
       - run: dotnet test Ditado.Testes/Ditado.Testes.csproj --configuration Release
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' && github.event_name != 'pull_request'
     needs: test-api
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@v6
         with:
-          persist-credentials: false
-      - name: Validate frontend SHA
-        env:
-          FRONTEND_SHA: ${{ inputs.frontend_sha }}
-        run: |
-          [[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
       - uses: actions/checkout@v6
         with:
           repository: joaolucasmatera/ditado-main
-          ref: ${{ inputs.frontend_sha }}
+          ref: develop
           path: frontend-source
           token: ${{ secrets.FRONTEND_READ_TOKEN || github.token }}
           persist-credentials: false
+      - name: Verify selected commits
+        id: commits
+        env:
+          REQUESTED_FRONTEND_SHA: ${{ inputs.frontend_sha }}
+          TESTED_API_SHA: ${{ needs.test-api.outputs.api }}
+        run: |
+          set -euo pipefail
+          api_sha=$(git rev-parse HEAD)
+          frontend_sha=$(git -C frontend-source rev-parse HEAD)
+          [[ "$api_sha" == "$TESTED_API_SHA" ]] || { echo "O commit da API difere do testado." >&2; exit 1; }
+          if [[ -n "$REQUESTED_FRONTEND_SHA" && "$REQUESTED_FRONTEND_SHA" != "$frontend_sha" ]]; then
+            echo "A develop do frontend mudou; use o commit atual." >&2
+            exit 1
+          fi
+          echo "api=$api_sha" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend_sha" >> "$GITHUB_OUTPUT"
+      - name: Validate frontend
+        working-directory: frontend-source
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
       - name: Build and publish images
+        id: images
         env:
           GHCR_TOKEN: ${{ github.token }}
-          FRONTEND_SHA: ${{ inputs.frontend_sha }}
+          API_SHA: ${{ steps.commits.outputs.api }}
+          FRONTEND_SHA: ${{ steps.commits.outputs.frontend }}
         run: |
           set -euo pipefail
           prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ditado-lightsail"
-          api="$prefix-api:$GITHUB_SHA"
+          api="$prefix-api:$API_SHA"
           frontend="$prefix-frontend:$FRONTEND_SHA"
-          router="$prefix-router:$GITHUB_SHA"
+          router="$prefix-router:$API_SHA"
           docker build --platform linux/amd64 -t "$api" .
           docker build --platform linux/amd64 --build-arg VITE_API_BASE_URL=/api -t "$frontend" frontend-source
           docker build --platform linux/amd64 -t "$router" -f scripts/per69/Router.Dockerfile scripts/per69
@@ -68,4 +102,34 @@ jobs:
           printf 'API_IMAGE=%s\nFRONTEND_IMAGE=%s\nROUTER_IMAGE=%s\n' \
             "$(docker image inspect --format '{{index .RepoDigests 0}}' "$api")" \
             "$(docker image inspect --format '{{index .RepoDigests 0}}' "$frontend")" \
-            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$router")" >> "$GITHUB_STEP_SUMMARY"
+            "$(docker image inspect --format '{{index .RepoDigests 0}}' "$router")" | tee deploy/lightsail/homologacao.env
+          cat deploy/lightsail/homologacao.env >> "$GITHUB_STEP_SUMMARY"
+      - name: Promote tested images
+        env:
+          API_SHA: ${{ steps.commits.outputs.api }}
+          FRONTEND_SHA: ${{ steps.commits.outputs.frontend }}
+          GH_TOKEN: ${{ secrets.FRONTEND_READ_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin development
+          if [[ "$(git rev-parse origin/development)" != "$API_SHA" ]]; then
+            echo "A development mudou durante o build. Uma nova execução deve publicar o commit mais recente." >&2
+            exit 1
+          fi
+          frontend_latest=$(gh api repos/joaolucasmatera/ditado-main/git/ref/heads/develop --jq .object.sha)
+          git fetch origin development
+          if [[ "$(git rev-parse origin/development)" != "$API_SHA" ]]; then
+            echo "A development mudou durante a promoção." >&2
+            exit 1
+          fi
+          if [[ "$frontend_latest" != "$FRONTEND_SHA" ]]; then
+            echo "A develop do frontend mudou durante o build. Uma nova execução deve publicar a versão mais recente." >&2
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain -- deploy/lightsail/homologacao.env)" ]]; then
+            git add deploy/lightsail/homologacao.env
+            git commit -m 'ci: promover imagens de homologação [skip ci]'
+            git push origin HEAD:development
+          fi

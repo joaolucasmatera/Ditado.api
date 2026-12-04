@@ -10,7 +10,11 @@ Ambiente de homologação planejado com Ubuntu 24.04 LTS amd64, Docker Compose e
 
 ## Deploy periódico por pull na homologação
 
-O GitHub Actions publica as três imagens e registra os digests no resumo da execução. Para promover a combinação para o Lightsail, abra um PR para `development` atualizando os três digests de [`homologacao.env`](homologacao.env). Use os digests do mesmo build ou registre no PR os componentes reaproveitados. O manifesto inicial aponta para a combinação instalada em 04/12/2026 e contém apenas referências públicas de imagens. As credenciais continuam no `release.env` da instância.
+**Automação preparada, ainda não validada no GitHub.** Após um push para `development`, o workflow testa a API, valida o build da `develop` do frontend e publica as três imagens. Após um push para `develop`, o workflow do frontend solicita a execução no backend. O workflow escreve os digests em [`homologacao.env`](homologacao.env) somente após os testes e os pushes das imagens. O timer do Lightsail detecta o manifesto. As credenciais do servidor continuam no `release.env`.
+
+Para ativar o disparo entre repositórios, configure no repositório do frontend o secret `BACKEND_DISPATCH_TOKEN` com uma credencial de acesso ao repositório backend com permissão **Actions: write**. O workflow do backend exige permissão `contents: write` para atualizar o manifesto e `packages: write` para publicar as imagens. Regras de proteção da `development` podem impedir o push automático e devem ser conferidas. O frontend precisa de acesso de leitura pelo `FRONTEND_READ_TOKEN` do backend caso o repositório seja privado. Não coloque tokens no código.
+
+O workflow aborta se a `development` ou a `develop` mudar durante o build, evitando promover uma versão desatualizada. Se isso ocorrer, confira que outra execução foi iniciada e execute novamente o workflow na `development` quando necessário. A exclusão do manifesto dos gatilhos e o token de workflow impedem um ciclo de publicações.
 
 Instalação única após o merge. Na sessão SSH, use o SHA completo aprovado e baixe os arquivos na pasta da instalação existente.
 
