@@ -30,6 +30,10 @@ public sealed class ProfessorPainelControllerTests(CustomWebApplicationFactory f
         var get = caminhos.GetProperty(rota).GetProperty("get");
         Assert.Contains(get.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "paginaPalavras");
         Assert.Contains(get.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "agrupamento");
-        Assert.True(caminhos.GetProperty(rota + "/feedback").GetProperty("post").GetProperty("responses").TryGetProperty("503", out _));
+        var post = caminhos.GetProperty(rota + "/feedback").GetProperty("post");
+        Assert.Contains(post.GetProperty("parameters").EnumerateArray(),
+            p => p.GetProperty("name").GetString() == "regenerar" && p.GetProperty("in").GetString() == "query");
+        Assert.True(post.GetProperty("responses").TryGetProperty("409", out _));
+        Assert.True(post.GetProperty("responses").TryGetProperty("503", out _));
     }
 }

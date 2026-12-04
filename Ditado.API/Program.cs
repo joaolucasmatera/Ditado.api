@@ -23,6 +23,7 @@ builder.Services.PostConfigure<LlmOptions>(o =>
 });
 builder.Services.AddSingleton<LlmRouterDiagnostics>();
 builder.Services.AddScoped<Ditado.API.Llm.FeedbackProfessorClient>();
+builder.Services.AddSingleton<Ditado.API.Llm.FeedbackProfessorGeracoes>();
 builder.Services.AddOptions<FeedbackProfessorOptions>().BindConfiguration("FeedbackProfessor")
     .Validate(options => options.RetencaoDias is >= 1 and <= 36500, "A retenção do feedback deve ser de 1 a 36500 dias.")
     .ValidateOnStart();

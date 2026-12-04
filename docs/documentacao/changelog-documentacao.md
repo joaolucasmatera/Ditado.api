@@ -1,5 +1,9 @@
 # Changelog da documentação
 
+## 04/12/2026 — Regeneração do feedback do professor (PER-110)
+
+- A visão geral de Relatórios passa a oferecer **Gerar novamente** quando há feedback salvo e respostas avaliadas. Durante a geração ou após falha, a versão anterior permanece visível. A nova versão inclui texto, data e modelo, se informado. A especificação PG2 e o plano de Relatórios registram o contrato e a retenção vigente.
+
 ## 04/12/2026 — Automação do deploy por pull no Lightsail
 
 - Criados manifesto de digests da homologação, script de atualização e unidades do systemd. O script reutiliza o deploy com backup e smoke pelo proxy, preserva a configuração local e bloqueia novas tentativas após falha de implantação. Passaram as verificações de sintaxe e a simulação de manifesto inválido, promoção, versão idêntica e falha. Instalação do timer e correção por IA na aplicação ainda aguardam validação na instância. [Guia de operação](../../deploy/lightsail/README.md#deploy-periódico-por-pull-na-homologação)

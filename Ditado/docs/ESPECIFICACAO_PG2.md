@@ -71,6 +71,8 @@ O frontend Vue/Vite já possui telas de realização e resultados, painéis de p
 
 **Domínio/MySQL:** persistir análises com escopo (turma, lote/sessão ou aluno), referências, datas e metadados mínimos, com a mesma retenção global.
 
+**Visão geral de Relatórios (PER-110):** o professor pode gerar novamente o feedback do recorte autorizado quando há respostas avaliadas. A solicitação explícita usa os agregados atuais. Enquanto a geração está em andamento ou quando falha, o resultado anterior permanece disponível. Após sucesso, a interface exibe o novo texto, data e modelo, quando informado.
+
 ### 3.5 Relatórios e dashboard
 
 **Frontend:** página de relatórios com filtros, gráficos e exportação PDF local no navegador. Métricas: evolução percentual por aluno/turma, distribuição por tipo e palavra e comparação entre turmas.

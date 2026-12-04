@@ -53,34 +53,52 @@ public class ProfessoresController : ControllerBase
         return Ok(painel);
     }
 
-    /// <summary>Gera feedback pedagógico para a visão geral autorizada do professor.</summary>
-    /// <remarks>Envia ao provedor apenas os agregados do recorte. O texto salvo fica disponível no GET do painel.</remarks>
+    /// <summary>Gera ou atualiza o feedback pedagógico da visão geral autorizada do professor.</summary>
+    /// <remarks>Envia ao provedor apenas os agregados do recorte. Se a geração falhar, o feedback anterior continua disponível no GET do painel.</remarks>
+    /// <param name="client">Cliente de feedback pedagógico.</param>
+    /// <param name="feedbackService">Serviço de leitura e persistência do feedback.</param>
+    /// <param name="geracoes">Coordena as gerações simultâneas nesta instância da API.</param>
+    /// <param name="ct">Cancelamento da solicitação.</param>
+    /// <param name="regenerar">Quando verdadeiro, gera um novo feedback com os agregados atuais. O padrão é reutilizar o feedback salvo, se disponível.</param>
     /// <response code="200">Feedback salvo, com texto, data de geração e identificação do provedor/modelo de IA quando disponível.</response>
     /// <response code="400">O recorte não possui respostas suficientes para a análise.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o recorte.</response>
+    /// <response code="409">Já existe uma geração de feedback em andamento para o professor autenticado.</response>
     /// <response code="503">A geração de feedback está indisponível.</response>
     [HttpPost("painel/feedback")]
     [ProducesResponseType(typeof(PainelProfessorFeedbackDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<PainelProfessorFeedbackDto>> GerarFeedbackPainel(
         [FromServices] FeedbackProfessorClient client, [FromServices] FeedbackProfessorService feedbackService,
-        CancellationToken ct)
+        [FromServices] FeedbackProfessorGeracoes geracoes, CancellationToken ct, [FromQuery] bool regenerar = false)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
-        var painel = await _professorService.ObterPainelAsync(professorId);
-        if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte não tem respostas avaliadas." });
-        var salvo = await feedbackService.BuscarAsync(professorId, painel, ct);
-        if (salvo is not null) return Ok(salvo);
-        var gerado = await client.GerarAsync(painel, ct);
-        if (gerado is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
-            new { mensagem = "Não foi possível gerar o feedback." });
-        salvo = await feedbackService.SalvarAsync(professorId, painel, gerado.Texto, FeedbackProfessorClient.PromptVersao,
-            gerado.Provedor, gerado.Modelo, ct);
-        return salvo is null ? Forbid() : Ok(salvo);
+        if (!geracoes.TentarIniciar(professorId))
+            return Conflict(new { mensagem = "Já existe uma geração de feedback em andamento." });
+
+        try
+        {
+            var painel = await _professorService.ObterPainelAsync(professorId);
+            if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte não tem respostas avaliadas." });
+            if (!regenerar && await feedbackService.BuscarAsync(professorId, painel, ct) is { } anterior)
+                return Ok(anterior);
+
+            var gerado = await client.GerarAsync(painel, ct);
+            if (gerado is null) return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { mensagem = "Não foi possível gerar o feedback." });
+            var salvo = await feedbackService.SalvarAsync(professorId, painel, gerado.Texto,
+                FeedbackProfessorClient.PromptVersao, gerado.Provedor, gerado.Modelo, ct);
+            return salvo is null ? Forbid() : Ok(salvo);
+        }
+        finally
+        {
+            geracoes.Concluir(professorId);
+        }
     }
 
     /// <summary>
