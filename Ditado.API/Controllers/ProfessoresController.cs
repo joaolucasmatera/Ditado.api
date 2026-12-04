@@ -31,40 +31,96 @@ public class ProfessoresController : ControllerBase
     /// </remarks>
     /// <param name="paginaAlunos">Página de alunos acompanhados, a partir de 1 (20 itens por página).</param>
     /// <param name="paginaPalavras">Página de palavras com mais erros, a partir de 1 (10 itens por página).</param>
+    /// <param name="ordenarPalavras">Coluna da ordenação do ranking: palavra, erros, avaliacoes ou percentual.</param>
+    /// <param name="direcaoPalavras">Sentido da ordenação: asc ou desc (padrão).</param>
+    /// <param name="ordenarAlunos">Coluna da ordenação de alunos: nome, turma, acerto (padrão) ou ultimoDitado.</param>
+    /// <param name="direcaoAlunos">Sentido da ordenação de alunos: asc (padrão) ou desc. Valores ausentes ficam no fim.</param>
     /// <param name="agrupamento">Agrupamento da evolução em UTC: dia, semana (padrão, em blocos de 7 dias a partir do início do recorte) ou mes (mês civil).</param>
+    /// <param name="turmaId">Restringe o relatório à turma autorizada e inclui a referência geral.</param>
+    /// <param name="alunoId">Restringe a ficha ao aluno ativo da turma e inclui a referência da turma. Exige turmaId.</param>
     /// <response code="200">Painel calculado com sucesso; quando não há dados, os contadores ficam em zero e a média é nula.</response>
     /// <response code="400">Parâmetro de paginação ou agrupamento inválido.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o painel.</response>
+    /// <response code="404">Turma ou aluno indisponível no escopo autorizado.</response>
     [HttpGet("painel")]
     [ProducesResponseType(typeof(PainelProfessorDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<PainelProfessorDto>> ObterPainel(
         [FromServices] FeedbackProfessorService feedbackService, CancellationToken ct,
         [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaAlunos = 1,
         [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int paginaPalavras = 1,
-        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("dia|semana|mes")] string agrupamento = "semana")
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("dia|semana|mes")] string agrupamento = "semana",
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? turmaId = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? alunoId = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("palavra|erros|avaliacoes|percentual")] string ordenarPalavras = "erros",
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("asc|desc")] string direcaoPalavras = "desc",
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("nome|turma|acerto|ultimoDitado")] string ordenarAlunos = "acerto",
+        [FromQuery, System.ComponentModel.DataAnnotations.RegularExpression("asc|desc")] string direcaoAlunos = "asc")
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
-        var painel = await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras, agrupamento);
+        if (alunoId.HasValue && !turmaId.HasValue) return BadRequest();
+        var painel = turmaId is int id
+            ? await _professorService.ObterRecortePainelAsync(professorId, id, alunoId, paginaAlunos, paginaPalavras,
+                agrupamento, ordenarPalavras, direcaoPalavras, ordenarAlunos, direcaoAlunos)
+            : await _professorService.ObterPainelAsync(professorId, paginaAlunos, paginaPalavras,
+                agrupamento, ordenarPalavras, direcaoPalavras, ordenarAlunos, direcaoAlunos);
+        if (painel is null) return NotFound();
         painel.Feedback = await feedbackService.BuscarAsync(professorId, painel, ct);
         return Ok(painel);
     }
 
-    /// <summary>Gera ou atualiza o feedback pedagógico da visão geral autorizada do professor.</summary>
+    /// <summary>Lista as lacunas avaliadas que compõem um intervalo do gráfico de evolução.</summary>
+    /// <param name="de">Primeiro dia em UTC, inclusivo.</param>
+    /// <param name="ate">Último dia em UTC, inclusivo.</param>
+    /// <param name="turmaId">Turma autorizada. Sem filtro, consulta todas as turmas autorizadas.</param>
+    /// <param name="alunoId">Aluno ativo da turma, quando informado. Exige turmaId.</param>
+    /// <param name="pagina">Página da consulta, com até 30 respostas.</param>
+    /// <param name="ct">Cancelamento da solicitação.</param>
+    /// <response code="200">Respostas das melhores tentativas no recorte de 90 dias e no intervalo informado.</response>
+    /// <response code="400">Intervalo, paginação ou escopo inválido.</response>
+    /// <response code="401">Não autenticado.</response>
+    /// <response code="403">Perfil sem permissão.</response>
+    /// <response code="404">Turma ou aluno indisponível no escopo autorizado.</response>
+    [HttpGet("painel/respostas")]
+    [ProducesResponseType(typeof(RespostasPeriodoProfessorDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<RespostasPeriodoProfessorDto>> ListarRespostasPainel(CancellationToken ct,
+        [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] DateOnly de,
+        [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] DateOnly ate,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? turmaId = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? alunoId = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100000)] int pagina = 1)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        var hoje = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (de > ate || de < hoje.AddDays(-89) || ate > hoje || (alunoId.HasValue && !turmaId.HasValue))
+            return BadRequest();
+        var respostas = await _professorService.ListarRespostasPeriodoAsync(professorId, turmaId, alunoId, de, ate, pagina, ct);
+        return respostas is null ? NotFound() : Ok(respostas);
+    }
+
+    /// <summary>Gera ou atualiza o feedback pedagógico do recorte autorizado do professor.</summary>
     /// <remarks>Envia ao provedor apenas os agregados do recorte. Se a geração falhar, o feedback anterior continua disponível no GET do painel.</remarks>
     /// <param name="client">Cliente de feedback pedagógico.</param>
     /// <param name="feedbackService">Serviço de leitura e persistência do feedback.</param>
     /// <param name="geracoes">Coordena as gerações simultâneas nesta instância da API.</param>
     /// <param name="ct">Cancelamento da solicitação.</param>
     /// <param name="regenerar">Quando verdadeiro, gera um novo feedback com os agregados atuais. O padrão é reutilizar o feedback salvo, se disponível.</param>
+    /// <param name="turmaId">Turma autorizada para o feedback, quando informado.</param>
+    /// <param name="alunoId">Aluno ativo da turma, quando informado. Exige turmaId.</param>
     /// <response code="200">Feedback salvo, com texto, data de geração e identificação do provedor/modelo de IA quando disponível.</response>
     /// <response code="400">O recorte não possui respostas suficientes para a análise.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Sem permissão para consultar o recorte.</response>
     /// <response code="409">Já existe uma geração de feedback em andamento para o professor autenticado.</response>
+    /// <response code="404">Turma ou aluno indisponível no escopo autorizado.</response>
     /// <response code="503">A geração de feedback está indisponível.</response>
     [HttpPost("painel/feedback")]
     [ProducesResponseType(typeof(PainelProfessorFeedbackDto), StatusCodes.Status200OK)]
@@ -72,18 +128,25 @@ public class ProfessoresController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<PainelProfessorFeedbackDto>> GerarFeedbackPainel(
         [FromServices] FeedbackProfessorClient client, [FromServices] FeedbackProfessorService feedbackService,
-        [FromServices] FeedbackProfessorGeracoes geracoes, CancellationToken ct, [FromQuery] bool regenerar = false)
+        [FromServices] FeedbackProfessorGeracoes geracoes, CancellationToken ct, [FromQuery] bool regenerar = false,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? turmaId = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? alunoId = null)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var professorId)) return Unauthorized();
+        if (alunoId.HasValue && !turmaId.HasValue) return BadRequest();
         if (!geracoes.TentarIniciar(professorId))
             return Conflict(new { mensagem = "Já existe uma geração de feedback em andamento." });
 
         try
         {
-            var painel = await _professorService.ObterPainelAsync(professorId);
+            var painel = turmaId is int id
+                ? await _professorService.ObterRecortePainelAsync(professorId, id, alunoId)
+                : await _professorService.ObterPainelAsync(professorId);
+            if (painel is null) return NotFound();
             if (painel.RespostasAvaliadas == 0) return BadRequest(new { mensagem = "O recorte não tem respostas avaliadas." });
             if (!regenerar && await feedbackService.BuscarAsync(professorId, painel, ct) is { } anterior)
                 return Ok(anterior);
@@ -136,17 +199,21 @@ public class ProfessoresController : ControllerBase
     ///     ]
     /// </remarks>
     /// <returns>Lista de ditados atribu�dos</returns>
+    /// <param name="turmaId">Quando informado, limita a lista à turma autorizada.</param>
+    /// <response code="400">Identificador de turma inválido.</response>
     /// <response code="200">Lista retornada com sucesso</response>
     /// <response code="401">N�o autenticado</response>
     /// <response code="403">Sem permiss�o (apenas Professor e Admin)</response>
     [HttpGet("meus-ditados-atribuidos")]
     [ProducesResponseType(typeof(List<DitadoAtribuidoResumoDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public async Task<ActionResult<List<DitadoAtribuidoResumoDto>>> ListarMeusDitadosAtribuidos()
+    public async Task<ActionResult<List<DitadoAtribuidoResumoDto>>> ListarMeusDitadosAtribuidos(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int? turmaId = null)
     {
         var professorId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
-        var resultado = await _professorService.ListarMeusDitadosAtribuidosAsync(professorId);
+        var resultado = await _professorService.ListarMeusDitadosAtribuidosAsync(professorId, turmaId);
         return Ok(resultado);
     }
 

@@ -31,7 +31,7 @@ public sealed class FeedbackProfessorService(DitadoDbContext context, ProfessorS
         string texto, string promptVersao, string? provedor, string? modelo, CancellationToken ct)
     {
         if (painel.FeedbackEscopo is null ||
-            painel.FeedbackEscopo != await professores.ObterEscopoFeedbackAsync(professorId, ct)) return null;
+            painel.FeedbackEscopo != await professores.ObterEscopoFeedbackAsync(professorId, ct, painel.TurmaId, painel.AlunoId)) return null;
         var feedback = new FeedbackProfessor
         {
             ProfessorId = professorId, EscolaId = painel.FeedbackEscolaId, Escopo = painel.FeedbackEscopo,

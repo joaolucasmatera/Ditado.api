@@ -25,12 +25,13 @@ public sealed class FeedbackProfessorClient(IHttpClientFactory clients, IOptions
     public async Task<Resultado?> GerarAsync(PainelProfessorDto painel, CancellationToken ct)
     {
         var config = options.Value;
-        if (!config.Enabled || !config.RouterConfigurado) return null;
+        if (!(config.FeedbackEnabled ?? config.Enabled) || !config.RouterConfigurado) return null;
         var chave = (credenciais ?? Environment.GetEnvironmentVariable)(LlmOptions.RouterCredential);
         if (string.IsNullOrWhiteSpace(chave) || chave.Any(char.IsWhiteSpace)) return null;
 
         var recorte = JsonSerializer.Serialize(new
         {
+            Escopo = painel.NomeAluno != null ? "aluno" : painel.EvolucaoReferencia.Count > 0 ? "turma" : "geral",
             painel.TurmasAcompanhadas, painel.AlunosAcompanhados, painel.Acertos, painel.AcertoMedio,
             painel.RespostasAvaliadas, painel.DitadosRealizados, painel.RespostasAguardandoClassificacao,
             ErrosMaisFrequentes = painel.Erros.Take(8).Select(e => new { e.Nome, e.Ocorrencias, e.RespostasAvaliadas }),

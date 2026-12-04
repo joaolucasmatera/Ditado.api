@@ -21,6 +21,13 @@ public sealed class ProfessorPainelControllerTests(CustomWebApplicationFactory f
         Assert.Equal(0, painel.RespostasAvaliadas);
         Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?paginaAlunos=0")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?agrupamento=hora")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?ordenarAlunos=desconhecido")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?direcaoAlunos=desconhecida")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?ordenarPalavras=outra")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?direcaoPalavras=outra")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw(rota + "?ordenarPalavras=percentual&direcaoPalavras=asc")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsyncRaw(rota + "?alunoId=1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsyncRaw(rota + "?turmaId=2147483647")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw(rota + "?agrupamento=dia")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await GetAsyncRaw(rota + "?agrupamento=mes")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsyncRaw(rota + "/feedback", new { })).StatusCode);
