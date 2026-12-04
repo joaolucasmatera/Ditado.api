@@ -1,5 +1,9 @@
 # Changelog da documentação
 
+## 04/12/2026 — Automação da homologação entre repositórios
+
+- Preparados gatilhos de build no backend e no frontend, publicação das imagens por digest e atualização do manifesto pelo workflow. A solução valida os commits antes da promoção e requer um secret de disparo no repositório do frontend. A execução entre repositórios, o push automático do manifesto e o primeiro deploy com novas imagens ainda aguardam validação no GitHub e no Lightsail. [Guia de deploy](../../deploy/lightsail/README.md#deploy-periódico-por-pull-na-homologação)
+
 ## 04/12/2026 — Regeneração do feedback do professor (PER-110)
 
 - A visão geral de Relatórios passa a oferecer **Gerar novamente** quando há feedback salvo e respostas avaliadas. Durante a geração ou após falha, a versão anterior permanece visível. A nova versão inclui texto, data e modelo, se informado. A especificação PG2 e o plano de Relatórios registram o contrato e a retenção vigente.
