@@ -1,0 +1,11 @@
+[Unit]
+Description=Aplicar release aprovada do Ditado na homologação
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/ditado-lightsail
+ExecStart=/bin/bash /home/ubuntu/ditado-lightsail/pull-release.sh
+TimeoutStartSec=30min
