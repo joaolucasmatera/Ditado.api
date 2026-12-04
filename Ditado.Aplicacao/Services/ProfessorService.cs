@@ -62,12 +62,13 @@ public partial class ProfessorService
     /// <summary>
     /// Lista todos os ditados atribu�dos pelo professor logado
     /// </summary>
-    public async Task<List<DitadoAtribuidoResumoDto>> ListarMeusDitadosAtribuidosAsync(int professorId)
+    public async Task<List<DitadoAtribuidoResumoDto>> ListarMeusDitadosAtribuidosAsync(int professorId, int? turmaId = null)
     {
         var agora = DateTime.UtcNow;
 
         // Buscar turmas do professor
-        var turmasIds = TurmasDoProfessor(professorId).Select(t => t.Id);
+        var turmasIds = TurmasDoProfessor(professorId)
+            .Where(t => !turmaId.HasValue || t.Id == turmaId).Select(t => t.Id);
 
         // Buscar atribui��es de ditados
         var atribuicoes = await _context.TurmaDitados

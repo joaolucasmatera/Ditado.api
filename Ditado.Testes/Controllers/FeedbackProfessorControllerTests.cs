@@ -158,7 +158,8 @@ public sealed class FeedbackProfessorFactory : CustomWebApplicationFactory
         {
             services.PostConfigure<LlmOptions>(options =>
             {
-                options.Enabled = true;
+                options.Enabled = false;
+                options.FeedbackEnabled = true;
                 options.RouterUrl = "http://feedback.invalid/v1";
                 options.MaxOutputTokens = 0;
             });
