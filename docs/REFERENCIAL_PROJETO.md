@@ -19,7 +19,7 @@ Consulte este índice antes de abrir novas histórias, revisar contratos ou resp
 
 ## Ambientes e publicação
 
-A AWS Lightsail é o ambiente de homologação, com `development` no backend e `develop` no frontend. A UNIRIO é o destino planejado de produção, associado à `main` e ainda sem deploy configurado. O aceite registra a combinação de imagens; a produção deve receber os mesmos digests aprovados em homologação. Consulte o [guia de deploy](../deploy/lightsail/README.md).
+A AWS Lightsail é o ambiente de homologação, com `development` no backend e `develop` no frontend. A UNIRIO é o destino planejado de produção, associado à `main` e ainda sem deploy configurado. O aceite registra a combinação de imagens; a produção deve receber os mesmos digests aprovados em homologação. No Lightsail, o timer de deploy por pull está habilitado e confirmou a versão instalada na primeira consulta em 04/12/2026. O ensaio de atualização com novo digest e o teste isolado de recuperação foram adiados. Consulte o [guia de deploy](../deploy/lightsail/README.md).
 
 ## Contratos e evidências de entrega
 
