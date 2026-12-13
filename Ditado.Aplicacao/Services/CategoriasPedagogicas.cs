@@ -8,6 +8,9 @@ namespace Ditado.Aplicacao.Services;
 public static class CategoriasPedagogicas
 {
     private const string NaoOrtografico = "NAO_ORTOGRAFICO";
+    private const string OrtograficoPersonalizado = "ORTOGRAFICO_PERSONALIZADO";
+
+    internal static bool Personalizada(string? codigo) => codigo is NaoOrtografico or OrtograficoPersonalizado;
 
     // Saggiomo (2018), seções 3.3.2.1–3.3.2.3 e Quadro 16.
     public static IReadOnlyList<CategoriaPedagogicaDto> Opcoes { get; } = Array.AsReadOnly<CategoriaPedagogicaDto>(
@@ -41,15 +44,16 @@ public static class CategoriasPedagogicas
             throw new ValidationException("Informe a categoria pedagógica do erro.");
 
         var codigo = categoria.Codigo?.Trim();
-        var opcao = Opcoes.FirstOrDefault(c => c.Codigo == codigo)
-            ?? throw new ValidationException("Selecione uma categoria pedagógica válida.");
         var nome = categoria.Nome?.Trim();
-        if (opcao.Codigo == NaoOrtografico)
+        if (Personalizada(codigo))
         {
             if (string.IsNullOrEmpty(nome) || nome.Length > 200)
-                throw new ValidationException("Informe o nome da categoria não ortográfica, com até 200 caracteres.");
-            return (opcao.Codigo, nome);
+                throw new ValidationException("Informe o nome da categoria pedagógica, com até 200 caracteres.");
+            return (codigo!, nome);
         }
+
+        var opcao = Opcoes.FirstOrDefault(c => c.Codigo == codigo)
+            ?? throw new ValidationException("Selecione uma categoria pedagógica válida.");
 
         if (!string.IsNullOrEmpty(nome))
             throw new ValidationException("Selecione a categoria ortográfica na lista.");
@@ -58,7 +62,9 @@ public static class CategoriasPedagogicas
 
     internal static CategoriaPedagogicaDto? Obter(string? codigo, string? nome)
     {
-        var opcao = Opcoes.FirstOrDefault(c => c.Codigo == codigo);
-        return opcao is { Codigo: NaoOrtografico } && nome is not null ? opcao with { Nome = nome } : opcao;
+        if (Personalizada(codigo) && !string.IsNullOrWhiteSpace(nome))
+            return new(codigo!, nome, codigo == OrtograficoPersonalizado ? "Ortográfica personalizada" : null);
+
+        return Opcoes.FirstOrDefault(c => c.Codigo == codigo);
     }
 }

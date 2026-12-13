@@ -14,16 +14,23 @@ namespace Ditado.API.Controllers;
 public class ErrosCatalogoController(MarketplaceService marketplace, VisibilidadeService visibilidade) : ControllerBase
 {
     /// <summary>Lista as categorias pedagógicas disponíveis para definir um erro.</summary>
-    /// <remarks>Requer JWT de Professor ou Administrador. A opção NAO_ORTOGRAFICO recebe um nome no cadastro do erro.</remarks>
-    /// <response code="200">Subdivisões da taxonomia ortográfica do GEALE e opção não ortográfica.</response>
+    /// <remarks>Requer JWT de Professor ou Administrador. Inclui nomes personalizados de erros ativos
+    /// visíveis ao ator, no escopo da sua escola ou da sua autoria.</remarks>
+    /// <param name="cancellationToken">Token de cancelamento da requisição.</param>
+    /// <response code="200">Categorias oficiais, opção legada e categorias personalizadas já usadas.</response>
     /// <response code="401">Não autenticado.</response>
     /// <response code="403">Papel sem acesso ao formulário do catálogo.</response>
     [HttpGet("categorias-pedagogicas")]
     [ProducesResponseType(typeof(IReadOnlyList<CategoriaPedagogicaDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public ActionResult<IReadOnlyList<CategoriaPedagogicaDto>> ListarCategoriasPedagogicas()
-        => Ok(CategoriasPedagogicas.Opcoes);
+    public async Task<ActionResult<IReadOnlyList<CategoriaPedagogicaDto>>> ListarCategoriasPedagogicas(CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var atorId))
+            return Unauthorized();
+        var tipo = Enum.Parse<Dominio.Enums.TipoUsuario>(User.FindFirstValue(ClaimTypes.Role)!);
+        return Ok(await marketplace.ListarCategoriasPedagogicasAsync(atorId, tipo, cancellationToken));
+    }
 
     /// <summary>Publica um novo erro no catálogo.</summary>
     /// <remarks>
@@ -32,8 +39,9 @@ public class ErrosCatalogoController(MarketplaceService marketplace, Visibilidad
     /// No nível 2 (Instituição, padrão), a escola informada ou a do vínculo ativo é usada.
     /// O nível 3 (Turmas) também exige turmas-alvo da escola.
     /// A lista opcional exemplos aceita até cinco pares completos, com até 2000 caracteres por campo.
-    /// categoriaPedagogica é obrigatória. Para ortografia, informe o código de uma subdivisão do GEALE.
-    /// Para uma categoria não ortográfica, envie {"codigo":"NAO_ORTOGRAFICO","nome":"Concordância verbal"}.
+    /// categoriaPedagogica é obrigatória. Para o GEALE, informe o código da subdivisão.
+    /// Para categorias personalizadas, envie o nome e o código ORTOGRAFICO_PERSONALIZADO ou NAO_ORTOGRAFICO,
+    /// por exemplo {"codigo":"NAO_ORTOGRAFICO","nome":"Concordância verbal"}.
     /// Exemplo público: {"nome":"Troca de M por N","descricao":"Troca antes de P ou B","nivel":1,"categoriaPedagogica":{"codigo":"ORTOGRAFIA_CONTEXTUAL"},"exemplos":[{"esperado":"campo","resposta":"canpo"},{"esperado":"tambor","resposta":"tanbor"}]}.
     /// Os campos legados exemploEsperado e exemploResposta continuam aceitos quando a lista é omitida.
     /// </remarks>
