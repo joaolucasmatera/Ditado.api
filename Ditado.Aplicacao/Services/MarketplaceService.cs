@@ -109,24 +109,55 @@ public class MarketplaceService(DitadoDbContext context, VisibilidadeService vis
 
     public async Task<List<ErroPublicadoResponse>> ListarAsync(int usuarioId, TipoUsuario tipoUsuario, string estado, CancellationToken cancellationToken = default)
     {
-        var administradorGlobal = tipoUsuario == TipoUsuario.Administrador && await context.Usuarios.AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral, cancellationToken);
         var arquivado = string.Equals(estado, "arquivado", StringComparison.OrdinalIgnoreCase);
-        var escolasDoAtor = context.VinculosEscolares
-            .Where(v => v.UsuarioId == usuarioId && v.Ativo && v.Escola.Ativa)
-            .Select(v => v.EscolaId);
-        var erros = await context.ErrosCatalogo.AsNoTracking()
+        var errosVisiveis = await ConsultarErrosVisiveisAsync(usuarioId, tipoUsuario, arquivado, cancellationToken);
+        var erros = await errosVisiveis
             .Include(e => e.Autor)
             .Include(e => e.Publicacoes.Where(p => p.ChaveVigente != null))
                 .ThenInclude(p => p.TurmasAlvo)
+            .OrderByDescending(e => e.DataCriacao).ToListAsync(cancellationToken);
+        return erros.Select(Mapear).ToList();
+    }
+
+    public async Task<IReadOnlyList<CategoriaPedagogicaDto>> ListarCategoriasPedagogicasAsync(int usuarioId,
+        TipoUsuario tipoUsuario, CancellationToken cancellationToken)
+    {
+        var errosVisiveis = await ConsultarErrosVisiveisAsync(usuarioId, tipoUsuario, false, cancellationToken);
+        var escolas = EscolasAtivasDe(usuarioId);
+        var categorias = await errosVisiveis
+            .Where(e => e.CategoriaPedagogicaNome != null &&
+                (e.AutorId == usuarioId ||
+                 context.VinculosEscolares.Any(v => v.UsuarioId == e.AutorId && v.Ativo && escolas.Contains(v.EscolaId)) ||
+                 e.Publicacoes.Any(p => p.ChaveVigente != null && p.EscolaId != null && escolas.Contains(p.EscolaId.Value))))
+            .Select(e => new { e.CategoriaPedagogicaCodigo, e.CategoriaPedagogicaNome })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        return CategoriasPedagogicas.Opcoes.Concat(categorias
+                .Where(c => CategoriasPedagogicas.Personalizada(c.CategoriaPedagogicaCodigo))
+                .Select(c => CategoriasPedagogicas.Obter(c.CategoriaPedagogicaCodigo, c.CategoriaPedagogicaNome)!)
+                .OrderBy(c => c.Nome, StringComparer.CurrentCultureIgnoreCase))
+            .ToList();
+    }
+
+    private IQueryable<int> EscolasAtivasDe(int usuarioId) => context.VinculosEscolares
+        .Where(v => v.UsuarioId == usuarioId && v.Ativo && v.Escola.Ativa)
+        .Select(v => v.EscolaId);
+
+    private async Task<IQueryable<ErroCatalogo>> ConsultarErrosVisiveisAsync(int usuarioId, TipoUsuario tipoUsuario,
+        bool arquivado, CancellationToken cancellationToken)
+    {
+        var administradorGlobal = tipoUsuario == TipoUsuario.Administrador && await context.Usuarios
+            .AnyAsync(u => u.Id == usuarioId && u.Ativo && u.AdministradorGeral, cancellationToken);
+        var escolasDoAtor = EscolasAtivasDe(usuarioId);
+        return context.ErrosCatalogo.AsNoTracking()
             .Where(e => arquivado ? !e.Ativo : e.Ativo)
             .Where(e => administradorGlobal || e.AutorId == usuarioId ||
                 (tipoUsuario == TipoUsuario.Administrador && context.VinculosEscolares.Any(v => v.UsuarioId == e.AutorId && v.Ativo && v.Escola.Ativa && escolasDoAtor.Contains(v.EscolaId))) ||
                 (!arquivado && e.Publicacoes.Any(p => p.ChaveVigente != null &&
                     (p.Nivel == NivelVisibilidade.PublicoGeral ||
                      (p.Nivel == NivelVisibilidade.Instituicao && p.EscolaId != null && escolasDoAtor.Contains(p.EscolaId.Value)) ||
-                     (p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.Turma.ProfessorResponsavelId == usuarioId || t.Turma.Alunos.Any(a => a.Id == usuarioId)))))))
-            .OrderByDescending(e => e.DataCriacao).ToListAsync(cancellationToken);
-        return erros.Select(Mapear).ToList();
+                     (p.Nivel == NivelVisibilidade.Turmas && p.TurmasAlvo.Any(t => t.Turma.ProfessorResponsavelId == usuarioId || t.Turma.Alunos.Any(a => a.Id == usuarioId)))))));
     }
 
     private static string? NormalizarOpcional(string? texto) => string.IsNullOrWhiteSpace(texto) ? null : texto.Trim();

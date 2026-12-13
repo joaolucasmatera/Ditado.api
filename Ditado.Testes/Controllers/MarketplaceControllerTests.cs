@@ -329,12 +329,45 @@ public class MarketplaceControllerTests : TesteIntegracaoBase
         Assert.Equal(naoOrtografica, atualizado!.CategoriaPedagogica);
         var lista = (await GetAsync<List<ErroPublicadoResponse>>("/api/ErrosCatalogo"))!;
         Assert.Equal(naoOrtografica, Assert.Single(lista, e => e.Id == criado.Id).CategoriaPedagogica);
+
+        var ortografica = new CategoriaPedagogicaDto("ORTOGRAFICO_PERSONALIZADO", "Junção de palavras", "Ortográfica personalizada");
+        var erroOrtografico = await PostAsync<ErroPublicadoResponse>("/api/ErrosCatalogo", new
+        {
+            nome = "Junção no ditado", descricao = "Definição de teste",
+            nivel = NivelVisibilidade.PublicoGeral,
+            categoriaPedagogica = new { ortografica.Codigo, ortografica.Nome }
+        });
+        Assert.Equal(ortografica, erroOrtografico!.CategoriaPedagogica);
+        var opcoesAtualizadas = (await GetAsync<List<CategoriaPedagogicaDto>>("/api/ErrosCatalogo/categorias-pedagogicas"))!;
+        Assert.Contains(ortografica, opcoesAtualizadas);
+        Assert.Contains(naoOrtografica, opcoesAtualizadas);
+
+        var colegaId = await AutenticarAsync(TipoUsuario.Professor);
+        await GarantirEscolaEVinculoAsync(colegaId);
+        const string urlCategorias = "/api/ErrosCatalogo/categorias-pedagogicas";
+        Assert.Contains(ortografica, (await GetAsync<List<CategoriaPedagogicaDto>>(urlCategorias))!);
+        Assert.Contains(naoOrtografica, (await GetAsync<List<CategoriaPedagogicaDto>>(urlCategorias))!);
+
+        var professorExternoId = await AutenticarAsync(TipoUsuario.Professor);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DitadoDbContext>();
+        db.VinculosEscolares.Add(new VinculoEscolar
+        {
+            UsuarioId = professorExternoId,
+            Escola = new Escola { Nome = "Escola externa", Codigo = Guid.NewGuid().ToString("N") },
+            Papel = PapelEscolar.Professor
+        });
+        await db.SaveChangesAsync();
+        var opcoesExternas = (await GetAsync<List<CategoriaPedagogicaDto>>(urlCategorias))!;
+        Assert.DoesNotContain(ortografica, opcoesExternas);
+        Assert.DoesNotContain(naoOrtografica, opcoesExternas);
     }
 
     [Theory]
     [InlineData(null, null)]
     [InlineData("INEXISTENTE", null)]
     [InlineData("NAO_ORTOGRAFICO", " ")]
+    [InlineData("ORTOGRAFICO_PERSONALIZADO", " ")]
     [InlineData("ORTOGRAFIA_CONTEXTUAL", "Rótulo diferente")]
     public async Task CategoriaPedagogica_RejeitaCategoriaAusenteOuInvalida(string? codigo, string? nomeCategoria)
     {
