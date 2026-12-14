@@ -155,6 +155,8 @@ builder.Services.AddScoped<MarketplaceService>();
 builder.Services.AddScoped<VisibilidadeService>();
 builder.Services.AddScoped<AlunoService>();
 builder.Services.AddScoped<ProfessorService>();
+builder.Services.AddSingleton<Ditado.API.Pesquisa.ExportacaoPesquisaWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Ditado.API.Pesquisa.ExportacaoPesquisaWorker>());
 builder.Services.AddScoped<PasswordHasher>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<AudioRetencaoService>();
