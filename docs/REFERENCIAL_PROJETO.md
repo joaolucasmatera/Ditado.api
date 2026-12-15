@@ -1,6 +1,6 @@
 # Referencial consolidado do projeto
 
-**Atualizado em:** 03/12/2026
+**Atualizado em:** 14/12/2026
 
 **Finalidade:** apontar rapidamente para as fontes vigentes do planejamento, evitando redescoberta e divergência entre documentos.
 
@@ -19,7 +19,7 @@ Consulte este índice antes de abrir novas histórias, revisar contratos ou resp
 
 ## Ambientes e publicação
 
-A AWS Lightsail é o ambiente de homologação, com `development` no backend e `develop` no frontend. A UNIRIO é o destino planejado de produção, associado à `main` e ainda sem deploy configurado. O aceite registra a combinação de imagens; a produção deve receber os mesmos digests aprovados em homologação. Consulte o [guia de deploy](../deploy/lightsail/README.md).
+A AWS Lightsail é o ambiente de homologação, com `development` no backend e `develop` no frontend. A produção na UNIRIO usa `master` no backend e `main` no frontend. O workflow de promoção foi preparado para registrar em produção os mesmos digests aprovados na homologação. O pacote da UNIRIO prevê banco novo e Apache institucional em `/pt-br/projeto/ditado/`, com aplicação manual por padrão ou timer opcional. A primeira promoção e a instalação institucional ainda estão pendentes. Consulte os guias da [homologação](../deploy/lightsail/README.md) e da [UNIRIO](../deploy/unirio/README.md).
 
 ## Contratos e evidências de entrega
 
