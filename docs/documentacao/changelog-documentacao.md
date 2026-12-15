@@ -1,5 +1,9 @@
 # Changelog da documentação
 
+## 14/12/2026 — Pacote de produção da UNIRIO
+
+- Preparados o Compose, o exemplo de Apache, o instalador, as unidades systemd e o workflow de promoção por digest. O guia da UNIRIO registra o subcaminho institucional, as portas 5173, 6060 e 2206, o banco novo, o modo manual padrão, o timer opcional e o procedimento de recuperação. A primeira promoção no GitHub e a instalação institucional ainda estão pendentes. [Guia da UNIRIO](../../deploy/unirio/README.md)
+
 ## 12/12/2026 — Categorias pedagógicas personalizadas no catálogo
 
 - A especificação PG2 registra a criação de categorias ortográficas e não ortográficas ao publicar ou editar um erro. O seletor reúne as categorias oficiais e os nomes já salvos em erros ativos visíveis no escopo do professor. O catálogo reutiliza os campos existentes de código e nome, e o histórico de correção continua usando os valores gravados em cada achado.

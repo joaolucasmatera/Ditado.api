@@ -7,6 +7,7 @@ on:
     branches: [development]
     paths-ignore:
       - deploy/lightsail/homologacao.env
+      - deploy/lightsail/homologacao-origem.json
   workflow_dispatch:
     inputs:
       frontend_sha:
@@ -128,8 +129,13 @@ jobs:
             echo "A develop do frontend mudou durante o build. Uma nova execução deve publicar a versão mais recente." >&2
             exit 1
           fi
-          if [[ -n "$(git status --porcelain -- deploy/lightsail/homologacao.env)" ]]; then
-            git add deploy/lightsail/homologacao.env
+          if [[ -n "$(git status --porcelain -- deploy/lightsail/homologacao.env)" || ! -f deploy/lightsail/homologacao-origem.json ]]; then
+            manifesto_sha=$(sha256sum deploy/lightsail/homologacao.env | cut -d ' ' -f 1)
+            jq -n --arg api "$API_SHA" --arg frontend "$FRONTEND_SHA" \
+              --arg run "$GITHUB_RUN_ID" --arg manifesto_sha256 "$manifesto_sha" \
+              '{api: $api, frontend: $frontend, run: $run, manifesto_sha256: $manifesto_sha256}' \
+              > deploy/lightsail/homologacao-origem.json
+            git add deploy/lightsail/homologacao.env deploy/lightsail/homologacao-origem.json
             git commit -m 'ci: promover imagens de homologação [skip ci]'
             git push origin HEAD:development
           fi
