@@ -71,6 +71,8 @@ O frontend Vue/Vite já possui telas de realização e resultados, painéis de p
 
 **Domínio/MySQL:** persistir análises com escopo (turma, lote/sessão ou aluno), referências, datas e metadados mínimos, com a mesma retenção global.
 
+**Visão geral de Relatórios (PER-110):** o professor pode gerar novamente o feedback do recorte autorizado quando há respostas avaliadas. A solicitação explícita usa os agregados atuais. Enquanto a geração está em andamento ou quando falha, o resultado anterior permanece disponível. Após sucesso, a interface exibe o novo texto, data e modelo, quando informado.
+
 ### 3.5 Relatórios e dashboard
 
 **Frontend:** página de relatórios com filtros, gráficos e exportação PDF local no navegador. Métricas: evolução percentual por aluno/turma, distribuição por tipo e palavra e comparação entre turmas.
@@ -155,7 +157,7 @@ A [PER-70](https://linear.app/joaomoutinho/issue/PER-70/aplicar-a-taxonomia-do-g
 | Sistema ortográfico | Arbitrariedade, regras contextuais |
 | Híbrida | Acentuação, supergeneralização |
 
-Para um erro fora do escopo da taxonomia ortográfica, o professor informa o nome da categoria, por exemplo, concordância verbal. A categoria é independente da origem da correção. Um ditado pode usar erros de várias categorias. As associações legadas entre ditado e categoria são preservadas, incluindo seus contratos técnicos, sem servir de base para mapear categorias pedagógicas.
+Ao criar ou editar um erro no catálogo, o professor pode selecionar uma categoria oficial ou usar **Nova categoria** para informar o nome e indicar se ela é ortográfica ou não ortográfica. Ao salvar o erro, o nome fica disponível para reutilização a partir das definições ativas que o ator pode consultar na própria escola ou que são de sua autoria. A categoria é independente da origem da correção. Um ditado pode usar erros de várias categorias. As associações legadas entre ditado e categoria são preservadas, incluindo seus contratos técnicos, sem servir de base para mapear categorias pedagógicas.
 
 A publicação e a edição do catálogo apresentam as categorias e a interface de ditados retira sua associação manual. A PER-78 registra código, nome e família em cada novo achado de Código e congela os mesmos valores na fila LLM para expor nas correspondências validadas. A API devolve `categoriaPedagogica` separada do tipo e da origem. A releitura usa os valores gravados. Achados anteriores à migração continuam com a categoria nula, e a análise LLM conserva seus estados.
 

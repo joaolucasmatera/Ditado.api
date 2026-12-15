@@ -3,6 +3,7 @@ namespace Ditado.Aplicacao.Llm;
 public sealed class LlmOptions
 {
     public bool Enabled { get; set; }
+    public bool? FeedbackEnabled { get; set; }
     public const string PromptVersion = "per18-v4-contextual";
     public const string RouterPromptVersion = "per69-v8-feedback-especifico";
     public string VersaoAtiva => RouterConfigurado && !Simulated ? RouterPromptVersion : PromptVersion;

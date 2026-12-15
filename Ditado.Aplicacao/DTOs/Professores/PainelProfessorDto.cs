@@ -12,6 +12,14 @@ public sealed class PainelProfessorDto
     public int DitadosRealizados { get; set; }
     public string ReferenciaComparativa { get; set; } = "Média das turmas autorizadas no período";
     public List<PainelProfessorEvolucaoDto> Evolucao { get; set; } = new();
+    public List<PainelProfessorEvolucaoDto> EvolucaoReferencia { get; set; } = new();
+    public List<PainelProfessorCategoriaDto> CategoriasReferencia { get; set; } = new();
+    public int RespostasReferencia { get; set; }
+    public decimal? AcertoReferencia { get; set; }
+    public string? NomeAluno { get; set; }
+    public int AlunosComDitado { get; set; }
+    public int DitadosPrevistos { get; set; }
+    public List<PainelProfessorDitadoDto> Ditados { get; set; } = new();
     public List<PainelProfessorTurmaDto> Turmas { get; set; } = new();
     public List<PainelProfessorAlunoDto> Alunos { get; set; } = new();
     public bool TemMaisAlunos { get; set; }
@@ -23,7 +31,17 @@ public sealed class PainelProfessorDto
     public PainelProfessorFeedbackDto? Feedback { get; set; }
     internal string? FeedbackEscopo { get; set; }
     internal int? FeedbackEscolaId { get; set; }
+    internal int? TurmaId { get; set; }
+    internal int? AlunoId { get; set; }
 }
+
+public sealed record PainelProfessorDitadoDto(int DitadoId, string Titulo, DateTime Data,
+    List<string> Categorias, decimal? Nota, int Erros, int Lacunas, int? MelhorTentativaId);
+
+public sealed record RespostaPeriodoProfessorDto(int Id, string Turma, string Aluno, string Ditado,
+    DateTime Data, string Esperada, string Fornecida, bool Correta, bool Ausente);
+
+public sealed record RespostasPeriodoProfessorDto(IReadOnlyList<RespostaPeriodoProfessorDto> Respostas, bool TemMais);
 
 public sealed record PainelProfessorFeedbackDto(string Texto, DateTime CriadoEm, string? Provedor, string? Modelo);
 
@@ -53,6 +71,10 @@ public sealed class PainelProfessorTurmaDto
     public int Serie { get; set; }
     public int AlunosAcompanhados { get; set; }
     public int DitadosRealizados { get; set; }
+    /// <summary>Todas as tentativas elegíveis da turma no período do painel.</summary>
+    public int TotalTentativas { get; set; }
+    /// <summary>Ditados distintos atualmente atribuídos à turma, independentemente da data da atribuição.</summary>
+    public int DitadosAtribuidos { get; set; }
     public int RespostasAvaliadas { get; set; }
     public decimal? AcertoMedio { get; set; }
 }

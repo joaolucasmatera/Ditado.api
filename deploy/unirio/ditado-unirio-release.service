@@ -1,0 +1,11 @@
+[Unit]
+Description=Aplicar a release aprovada do Ditado na UNIRIO
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ditado-unirio
+ExecStart=/bin/bash /opt/ditado-unirio/pull-release.sh
+TimeoutStartSec=30min

@@ -52,6 +52,25 @@ public sealed class ProfessorPainelTests : IDisposable
     }
 
     [Fact]
+    public async Task OrdenaAlunosAntesDePaginar()
+    {
+        var professor = new Usuario { Nome = "Professor", Login = "ordem@teste", Tipo = TipoUsuario.Professor, Ativo = true };
+        var turma = new Turma { Nome = "Turma", ProfessorResponsavel = professor, Serie = 5, AnoLetivo = 2026 };
+        for (var i = 1; i <= 21; i++)
+            turma.Alunos.Add(new Usuario { Nome = $"Aluno {i:00}", Login = $"ordem{i}@teste", Tipo = TipoUsuario.Aluno, Ativo = true });
+        _context.Turmas.Add(turma);
+        await _context.SaveChangesAsync();
+
+        var primeira = await _service.ObterPainelAsync(professor.Id, ordenarAlunos: "nome", direcaoAlunos: "desc");
+        var segunda = await _service.ObterPainelAsync(professor.Id, paginaAlunos: 2, ordenarAlunos: "nome", direcaoAlunos: "desc");
+        Assert.Equal("Aluno 21", primeira.Alunos[0].Nome);
+        Assert.Equal("Aluno 02", primeira.Alunos[^1].Nome);
+        Assert.True(primeira.TemMaisAlunos);
+        Assert.Equal("Aluno 01", Assert.Single(segunda.Alunos).Nome);
+        Assert.False(segunda.TemMaisAlunos);
+    }
+
+    [Fact]
     public async Task UsaMelhorTentativaPorAtribuicaoECalculaAcertoPorLacuna()
     {
         var professor = new Usuario { Nome = "Professor", Login = "professor@teste", Tipo = TipoUsuario.Professor, Ativo = true };
@@ -115,11 +134,40 @@ public sealed class ProfessorPainelTests : IDisposable
         var painel = await _service.ObterPainelAsync(professor.Id);
 
         var resumo = Assert.Single(painel.Turmas);
+        Assert.Equal(3, resumo.TotalTentativas);
+        Assert.Equal(3, resumo.DitadosAtribuidos);
+        var primeiroPeriodo = DateOnly.FromDateTime(primeiroDia);
+        var respostasDia = await _service.ListarRespostasPeriodoAsync(professor.Id, turma.Id, aluno.Id,
+            primeiroPeriodo, primeiroPeriodo, 1, CancellationToken.None);
+        Assert.NotNull(respostasDia);
+        Assert.Equal(2, respostasDia.Respostas.Count);
+        Assert.All(respostasDia.Respostas, resposta => Assert.True(resposta.Correta));
+        var diaRepeticao = DateOnly.FromDateTime(agora.AddDays(-2));
+        var respostasRepeticao = await _service.ListarRespostasPeriodoAsync(professor.Id, turma.Id, aluno.Id,
+            diaRepeticao, diaRepeticao, 1, CancellationToken.None);
+        Assert.NotNull(respostasRepeticao);
+        Assert.Empty(respostasRepeticao.Respostas);
+        Assert.Null(await _service.ListarRespostasPeriodoAsync(aluno.Id, turma.Id, null,
+            primeiroPeriodo, primeiroPeriodo, 1, CancellationToken.None));
         Assert.Equal(1, painel.TurmasAcompanhadas);
         Assert.Equal(1, painel.AlunosAcompanhados);
         Assert.Equal(2, painel.DitadosRealizados);
         Assert.Equal(10, painel.RespostasAvaliadas);
         Assert.Equal(60m, painel.AcertoMedio);
+        var recorte = Assert.IsType<Ditado.Aplicacao.DTOs.Professores.PainelProfessorDto>(
+            await _service.ObterRecortePainelAsync(professor.Id, turma.Id, null, agrupamento: "dia"));
+        Assert.Equal(1, recorte.AlunosComDitado);
+        Assert.Equal(3, recorte.Ditados.Count);
+        Assert.Equal(2, recorte.EvolucaoReferencia.Count);
+        Assert.Equal(60m, recorte.AcertoReferencia);
+        var ficha = await _service.ObterRecortePainelAsync(professor.Id, turma.Id, aluno.Id);
+        Assert.NotNull(ficha);
+        Assert.Equal(aluno.Nome, ficha.NomeAluno);
+        Assert.Equal(2, ficha.Ditados.Count);
+        Assert.Equal(3, ficha.DitadosPrevistos);
+        Assert.Equal(12, Assert.Single(ficha.Palavras).Avaliacoes);
+        Assert.Null(await _service.ObterRecortePainelAsync(professor.Id, turma.Id, professor.Id));
+        Assert.Null(await _service.ObterRecortePainelAsync(aluno.Id, turma.Id, null));
         Assert.Equal(60m, Assert.Single(painel.Evolucao).AcertoMedio);
         var diario = await _service.ObterPainelAsync(professor.Id, agrupamento: "dia");
         Assert.Collection(diario.Evolucao,

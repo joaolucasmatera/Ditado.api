@@ -58,6 +58,21 @@ O [Compose de piloto](../../docker-compose.per69.yml) usa uma rede interna para 
 
 Injete `PER69_DB_PASSWORD`, `PER69_DB_ROOT_PASSWORD`, `PER69_JWT_SECRET` e `PER69_ROUTER_KEY` de uma fonte privada. Repita os mesmos valores ao reutilizar o volume MySQL. Adicione credenciais gratuitas `GROQ_API_KEY`, `COHERE_API_KEY` e/ou `OPENROUTER_API_KEY` ao processo do Compose. Elas chegam somente ao Router no perfil de piloto. A API recebe apenas a credencial de gateway para LLM.
 
+### Sete provedores na homologação do Lightsail
+
+O Compose do Lightsail usa `release.env` como fonte das credenciais do Router. A ampliação mantém Groq, Cohere e OpenRouter nessa ordem e acrescenta os destinos abaixo quando as respectivas credenciais estiverem preenchidas.
+
+| Provedor | Variáveis em `release.env` | Modelo adicionado |
+|---|---|---|
+| Google AI Studio | `GEMINI_API_KEY` | `gemini-3.1-flash-lite` |
+| Cloudflare Workers AI | `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` | `@cf/openai/gpt-oss-120b` |
+| Requesty | `REQUESTY_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
+| Vercel AI Gateway | `VERCEL_AI_GATEWAY_API_KEY` | `nvidia/nemotron-3.5-lightning-free` |
+
+A nova imagem precisa ser instalada uma vez. Nas trocas seguintes, edite o `release.env` privado e execute `sudo docker compose --env-file release.env -f compose.yml up -d --no-deps router` na pasta da release. Esvaziar uma variável e recriar o Router retira a chave da configuração ativa. A chave interna `ROUTER_KEY` deve permanecer igual na API e no Router.
+
+O teste simulado confirmou autenticação, formato JSON, fallback até o sétimo provedor e troca e remoção de credenciais no mesmo volume. Para homologação, use dados fictícios e contas nas modalidades gratuitas dos provedores. A seleção de modelo no Router não controla o plano de faturamento das contas. A validação com as chaves de homologação depende da nova imagem instalada e de uma chamada sintética por provedor.
+
 ```powershell
 docker compose -p ditado-per69 -f docker-compose.per69.yml config --quiet
 docker compose -p ditado-per69 -f docker-compose.per69.yml up -d --build

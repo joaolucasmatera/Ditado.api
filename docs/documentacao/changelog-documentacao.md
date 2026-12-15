@@ -1,5 +1,39 @@
 # Changelog da documentação
 
+## 14/12/2026 — Pacote de produção da UNIRIO
+
+- Preparados o Compose, o exemplo de Apache, o instalador, as unidades systemd e o workflow de promoção por digest. O guia da UNIRIO registra o subcaminho institucional, as portas 5173, 6060 e 2206, o banco novo, o modo manual padrão, o timer opcional e o procedimento de recuperação. A primeira promoção no GitHub e a instalação institucional ainda estão pendentes. [Guia da UNIRIO](../../deploy/unirio/README.md)
+
+## 12/12/2026 — Categorias pedagógicas personalizadas no catálogo
+
+- A especificação PG2 registra a criação de categorias ortográficas e não ortográficas ao publicar ou editar um erro. O seletor reúne as categorias oficiais e os nomes já salvos em erros ativos visíveis no escopo do professor. O catálogo reutiliza os campos existentes de código e nome, e o histórico de correção continua usando os valores gravados em cada achado.
+
+## 04/12/2026 — Automação da homologação entre repositórios
+
+- Preparados gatilhos de build no backend e no frontend, publicação das imagens por digest e atualização do manifesto pelo workflow. A solução valida os commits antes da promoção e requer um secret de disparo no repositório do frontend. A execução entre repositórios, o push automático do manifesto e o primeiro deploy com novas imagens ainda aguardam validação no GitHub e no Lightsail. [Guia de deploy](../../deploy/lightsail/README.md#deploy-periódico-por-pull-na-homologação)
+
+## 04/12/2026 — Regeneração do feedback do professor (PER-110)
+
+- A visão geral de Relatórios passa a oferecer **Gerar novamente** quando há feedback salvo e respostas avaliadas. Durante a geração ou após falha, a versão anterior permanece visível. A nova versão inclui texto, data e modelo, se informado. A especificação PG2 e o plano de Relatórios registram o contrato e a retenção vigente.
+
+## 04/12/2026 — Automação do deploy por pull no Lightsail
+
+- Criados manifesto de digests da homologação, script de atualização e unidades do systemd. O script reutiliza o deploy com backup e smoke pelo proxy, preserva a configuração local e bloqueia novas tentativas após falha de implantação. Passaram as verificações de sintaxe e a simulação de manifesto inválido, promoção, versão idêntica e falha. Instalação do timer e correção por IA na aplicação ainda aguardam validação na instância. [Guia de operação](../../deploy/lightsail/README.md#deploy-periódico-por-pull-na-homologação)
+
+## 04/12/2026 — Sete provedores de IA por configuração do Lightsail
+
+- Registrados o commit do Compose, o digest publicado do Router e a atualização dedicada ao serviço `router`. O CI passou, a imagem Linux reconheceu os sete destinos com credenciais fictícias e os testes simulados cobriram a rotação e a troca e remoção de chaves no mesmo volume. No Lightsail, seis provedores retornaram JSON válido com dados sintéticos. A Vercel retornou HTTP 403 na geração e foi retirada da rotação. O Router ficou saudável com os seis destinos validados. O teste de feedback pelo aplicativo continua pendente. [Execução no GitHub Actions](https://github.com/joaolucasmatera/Ditado.api/actions/runs/47258573603)
+
+## 03/12/2026 — Preparação do HTTPS do Lightsail
+
+- Documentada a entrada pública pelo Nginx com proxy para o Ditado na porta interna `8081`. O guia inclui a configuração da porta `80`, o teste público do caminho ACME e os passos planejados de emissão, renovação, recarga do Nginx e abertura da porta `443`.
+- O teste externo do desafio ACME retornou HTTP 200. O Certbot 5.10.0 emitiu o certificado com validade até 10/12/2026. O acesso público foi confirmado com certificado válido, HTTP 200 na página de login, HTTP 401 na rota protegida sem sessão e redirecionamento HTTP 308 para HTTPS. A simulação da renovação passou com o hook habilitado. Lucas confirmou o primeiro login na homologação. Ainda falta observar a primeira renovação real. [Guia de HTTPS](../../deploy/lightsail/README.md#preparar-o-https-no-ipv4-estático)
+
+## 03/12/2026 — Primeira release de homologação no GHCR
+
+- Registrado o bloco de instalação por SSH com os três digests publicados, o commit do Compose e do script, a geração de segredos no Ubuntu, o backup e a verificação local. Registrado como retomar a instalação preservando o `release.env` e como ativar a correção por IA com chaves privadas no Router.
+- Confirmadas a publicação e a leitura anônima dos três digests, além da primeira instalação na instância `ditado-teste`: quatro containers ativos, volume persistente criado, backup inicial gravado e HTTP 401 na rota protegida pelo proxy local. Exposição por HTTPS e validação da IA continuam pendentes. [Guia da primeira instalação](../../deploy/lightsail/README.md#instalação-inicial-da-release-de-03122026)
+
 ## 03/12/2026 — Suíte do backend para homologação
 
 - Em .NET 10, a suíte passou com 409 aprovações, zero falhas e uma comparação de modelos ignorada. Os ajustes cobrem estado de retentativa, acesso a gabarito conforme publicação, vínculo escolar para operações em turmas e usuários e acentuação das mensagens de edição. As regras de autorização foram preservadas. [Evidências da homologação](../../deploy/lightsail/README.md#validação-local-de-03122026)

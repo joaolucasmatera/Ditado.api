@@ -1,0 +1,101 @@
+name: Promover release para a UNIRIO
+
+on:
+  workflow_dispatch:
+    inputs:
+      homologacao_commit:
+        description: SHA completo do commit que promoveu o manifesto no Lightsail
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+  packages: read
+
+concurrency:
+  group: producao-unirio
+  cancel-in-progress: false
+
+jobs:
+  promover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Validar e publicar os digests aprovados
+        env:
+          HOMOLOGACAO_COMMIT: ${{ inputs.homologacao_commit }}
+          GH_TOKEN: ${{ github.token }}
+          FRONTEND_READ_TOKEN: ${{ secrets.FRONTEND_READ_TOKEN || github.token }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/master ]] || { echo 'Execute na master de produção do backend.' >&2; exit 1; }
+          [[ "$HOMOLOGACAO_COMMIT" =~ ^[a-f0-9]{40}$ ]] ||
+            { echo 'Informe o SHA completo do manifesto aprovado.' >&2; exit 1; }
+
+          git fetch origin development master
+          git merge-base --is-ancestor "$HOMOLOGACAO_COMMIT" origin/development
+          git diff-tree --no-commit-id --name-only -r "$HOMOLOGACAO_COMMIT" |
+            grep -Fxq deploy/lightsail/homologacao-origem.json ||
+            { echo 'Informe o commit de promoção com origem registrada.' >&2; exit 1; }
+          origem=$(git show "$HOMOLOGACAO_COMMIT:deploy/lightsail/homologacao-origem.json")
+          api_sha=$(jq -er .api <<< "$origem")
+          frontend_sha=$(jq -er .frontend <<< "$origem")
+          execucao=$(jq -er .run <<< "$origem")
+          [[ "$api_sha" =~ ^[a-f0-9]{40}$ && "$frontend_sha" =~ ^[a-f0-9]{40}$ && "$execucao" =~ ^[0-9]+$ ]]
+          [[ "$api_sha" == "$(git rev-parse "$HOMOLOGACAO_COMMIT^")" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$execucao" |
+            jq -e --arg api "$api_sha" '.conclusion == "success" and .head_sha == $api and .path == ".github/workflows/lightsail-images.yml"' >/dev/null
+          git merge-base --is-ancestor "$api_sha" HEAD ||
+            { echo 'O código da API da release ainda não está na master.' >&2; exit 1; }
+          estado=$(GH_TOKEN="$FRONTEND_READ_TOKEN" gh api "repos/$GITHUB_REPOSITORY_OWNER/ditado-main/compare/$frontend_sha...main" --jq .status)
+          [[ "$estado" == identical || "$estado" == ahead ]] ||
+            { echo 'O código do frontend da release ainda não está na main.' >&2; exit 1; }
+
+          manifest=$(mktemp)
+          container=
+          limpar() {
+            if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+            rm -f -- "$manifest"
+          }
+          trap limpar EXIT
+          git show "$HOMOLOGACAO_COMMIT:deploy/lightsail/homologacao.env" > "$manifest"
+          [[ "$(sha256sum "$manifest" | cut -d ' ' -f 1)" == "$(jq -er .manifesto_sha256 <<< "$origem")" ]]
+          [[ $(grep -c . "$manifest") == 3 ]]
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for service in api frontend router; do
+            imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ditado-lightsail-$service"
+            ref=$(sed -n "s/^${service^^}_IMAGE=//p" "$manifest")
+            digest=${ref#"$imagem@"}
+            [[ "$ref" == "$imagem@$digest" && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            [[ "$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er .digest)" == "$digest" ]]
+          done
+
+          frontend=$(sed -n 's/^FRONTEND_IMAGE=//p' "$manifest")
+          container=$(docker run -d --rm -e DITADO_PUBLIC_BASE=/pt-br/projeto/ditado/ \
+            -p 127.0.0.1::80 \
+            --mount "type=bind,src=$PWD/deploy/unirio/frontend.nginx.conf,dst=/etc/nginx/conf.d/default.conf,readonly" "$frontend")
+          url="http://$(docker port "$container" 80/tcp)/login"
+          html=$(curl -fsS --retry 8 --retry-connrefused --max-time 5 "$url")
+          grep -Fq '<base href="/pt-br/projeto/ditado/">' <<< "$html" ||
+            { echo 'A imagem do frontend não aceita o caminho público da UNIRIO.' >&2; exit 1; }
+
+          git fetch origin master
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/master)" ]] ||
+            { echo 'A master mudou durante a promoção. Execute novamente.' >&2; exit 1; }
+          install -m 0644 "$manifest" deploy/unirio/producao.env
+          git add -- deploy/unirio/producao.env
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "ci: promover release para a UNIRIO [skip ci]" \
+              -m "Homologação: $HOMOLOGACAO_COMMIT; API: $api_sha; frontend: $frontend_sha"
+            git push origin HEAD:master
+          fi
+
+          {
+            echo '### Release aprovada para a UNIRIO'
+            printf 'Manifesto de homologação: `%s`\n\nAPI: `%s` · Frontend: `%s`\n\n' "$HOMOLOGACAO_COMMIT" "$api_sha" "$frontend_sha"
+            cat "$manifest"
+          } >> "$GITHUB_STEP_SUMMARY"

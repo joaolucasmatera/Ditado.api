@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-compose=(docker compose --env-file release.env --file compose.yml)
+compose=(docker compose --env-file "${1:-release.env}" --file compose.yml)
 "${compose[@]}" config --quiet
 "${compose[@]}" pull api frontend router
 "${compose[@]}" up --detach --wait --wait-timeout 180 mysql
@@ -17,6 +17,7 @@ test -s "$backup.partial"
 mv -- "$backup.partial" "$backup"
 
 "${compose[@]}" up --detach --wait --wait-timeout 180
+"${compose[@]}" restart frontend
 for attempt in {1..60}; do
   status=$(curl --silent --max-time 3 --output /dev/null --write-out '%{http_code}' \
     http://127.0.0.1:8081/api/Alunos/meus-ditados || true)
